@@ -8,6 +8,7 @@ const script = source.split('<script setup>')[1].split('</script>')[0].replace(/
 function dialog(role = 'member') {
   const calls = []
   const ctx = {
+    URL, window: { location: { origin: 'https://platform.test' } },
     reactive: value => value, ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }),
     onMounted() {}, onBeforeUnmount() {}, defineEmits: () => () => {},
     defineProps: () => ({ context: { project_id: 1, task_ids: [], report_date: '2026-11-12' } }),
@@ -17,7 +18,7 @@ function dialog(role = 'member') {
     publishTaskDigest: async data => { calls.push('publish'); return data },
     downloadText: () => calls.push('export'),
   }
-  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft };', ctx)
+  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink };', ctx)
   return { ...ctx.view, calls }
 }
 const report = { id: 10, project_id: 1, author_id: 1, author_name: '同事', task_ids: [],
@@ -57,4 +58,21 @@ test('administrators can edit and republish other authors reports without taking
   await view.save(); await view.publish()
   assert.deepEqual(view.calls, ['save', 'publish'])
   assert.equal(view.draft.author_id, 1)
+})
+
+test('direct and platform links in history cannot be shown or copied, and a real short link can be shown', async () => {
+  const view = dialog('admin')
+  for (const [share_link_type, share_path] of [
+    ['direct', 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html'],
+    ['platform', '/d/existing'],
+    ['pending', null],
+  ]) {
+    await view.restore({ ...report, share_link_type, share_path })
+    assert.equal(view.shareUrl.value, '')
+    await view.copyLink()
+  }
+  await view.restore({ ...report, share_link_type: 'short', share_path: 'https://report.zhaomi.cn/' })
+  assert.equal(view.shareUrl.value, 'https://report.zhaomi.cn/')
+  view.draft.title = 'New version'
+  assert.equal(view.shareUrl.value, '')
 })

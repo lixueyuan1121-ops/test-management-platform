@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api import task_ledger, tasks, release, checklist
+from app.models.task_digest import TaskDigestPublication
 from app.core.deps import get_current_user
 from app.core.enums import TaskStatus, ProjectRole
 from app.core.errors import register_exception_handlers
@@ -33,7 +34,7 @@ class LedgerTests(unittest.TestCase):
         from scripts.test_task_daily_report_skill import SummaryEngine
         cls.engine_patch = patch('app.services.generators.get_provider', return_value=SummaryEngine())
         cls.engine_patch.start()
-        cls.deploy_patch = patch('app.services.report_publishing.publish_html', side_effect=lambda html, fallback, **kwargs: {'url':fallback,'hosting':'platform'})
+        cls.deploy_patch = patch('app.services.report_publishing.publish_html', side_effect=lambda html, fallback=None, **kwargs: {'url':fallback,'hosting':'platform'})
         cls.deploy_patch.start()
 
     @classmethod
@@ -110,7 +111,7 @@ class LedgerTests(unittest.TestCase):
         result = self.client.post('/api/task-ledger/digests/publish', json=draft)
         self.assertEqual(result.status_code, 200, result.text)
         saved = result.json()['data']
-        url = '/api/task-ledger/digests/shared/' + saved['share_path'].split('/')[-1]
+        url = '/api/task-ledger/digests/shared/' + self.db.query(TaskDigestPublication).one().code
         html = self.client.get(url).json()['data']['html']
         self.assertIn('筛选内任务', html); self.assertNotIn('筛选外任务', html)
         self.assertIn('人工补充', html); self.assertIn('<h4>测试中</h4>', html)
@@ -119,7 +120,8 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(again['share_path'], saved['share_path'])
         equivalent = dict(saved, content=saved['content'].replace('**' + saved['title'] + '**', '**另一条测试日报**', 1))
         equivalent_result = self.client.post('/api/task-ledger/digests/publish', json=equivalent).json()['data']
-        self.assertTrue(equivalent_result['share_path'])
+        self.assertIsNone(equivalent_result['share_path'])
+        self.assertEqual(equivalent_result['share_link_type'], 'pending')
         self.user_id = 4
         self.assertEqual(self.client.get(url).status_code, 403)
         self.user_id = 3
@@ -133,7 +135,8 @@ class LedgerTests(unittest.TestCase):
         saved_edit = self.client.post('/api/task-ledger/digests', json=edited).json()['data']
         self.assertIsNone(saved_edit['share_path'])
         revised = self.client.post('/api/task-ledger/digests/publish', json=edited).json()['data']
-        self.assertNotEqual(revised['share_path'], saved['share_path'])
+        self.assertIsNone(revised['share_path'])
+        self.assertGreater(self.db.query(TaskDigestPublication).count(), 1)
         self.assertEqual(self.client.get(url).json()['data']['html'], html)
         self.assertEqual(self.client.get('/api/task-ledger/digests', params={'project_id':1}).json()['data'][0]['share_path'], revised['share_path'])
         # Remove the test identity override: unauthenticated readers must be rejected.
@@ -151,7 +154,8 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(second['share_link_type'], 'short')
             publish.assert_called_once()
             self.assertIn('总结正文', publish.call_args.args[0])
-            self.assertTrue(publish.call_args.args[1].startswith('/d/'))
+            self.assertIsNone(publish.call_args.kwargs.get('fallback_url'))
+            self.assertEqual(len(publish.call_args.args), 1)
             self.assertTrue(publish.call_args.kwargs['prefer_shortlink'])
 
     def test_cached_long_link_is_retried_then_short_link_is_reused(self):
@@ -166,11 +170,15 @@ class LedgerTests(unittest.TestCase):
             {'url': short_url, 'hosting': 'nami'},
         ]) as publish:
             first = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
-            self.assertEqual(first['share_link_type'], 'direct')
+            self.assertEqual(first['share_link_type'], 'pending')
+            self.assertIsNone(first['share_path'])
+            history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data']
+            self.assertIsNone(history[0]['share_path'])
+            self.assertEqual(history[0]['share_link_type'], 'pending')
             self.assertIsNone(publish.call_args.kwargs['existing_url'])
             failed_retry = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
             self.assertEqual(failed_retry['id'], first['id'])
-            self.assertEqual(failed_retry['share_path'], long_url)
+            self.assertIsNone(failed_retry['share_path'])
             self.assertEqual(publish.call_args.kwargs['existing_url'], long_url)
             success = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
             self.assertEqual(success['share_path'], short_url)
@@ -220,7 +228,7 @@ class LedgerTests(unittest.TestCase):
             partial = publish(draft)
             self.assertEqual(partial['manual_status'], 'failed')
             self.assertIsNone(partial['manual_url'])
-            self.assertTrue(partial['share_path'])
+            self.assertIsNone(partial['share_path'])
             self.assertEqual([data.decode() for _, data in merge.call_args.args[0]],
                              ['<body><h2>检索</h2></body>', '<body><h2>导出</h2></body>'])
             ready = publish(partial)
@@ -423,7 +431,7 @@ class LedgerTests(unittest.TestCase):
         payload = dict(project_id=1, task_ids=[task['id']], report_date=self.today,
                        title='成员日报', content='原始正文')
         saved = self.client.post('/api/task-ledger/digests/publish', json=payload).json()['data']
-        original_url = '/api/task-ledger/digests/shared/' + saved['share_path'].split('/')[-1]
+        original_url = '/api/task-ledger/digests/shared/' + self.db.query(TaskDigestPublication).one().code
         original_html = self.client.get(original_url).json()['data']['html']
         self.db.add(ProjectMember(project_id=1, user_id=4, role=ProjectRole.admin))
         self.db.commit()
@@ -445,7 +453,8 @@ class LedgerTests(unittest.TestCase):
                 response = self.client.post('/api/task-ledger/digests/publish', json=edited)
                 self.assertEqual(response.status_code, 200, response.text)
                 published = response.json()['data']
-                self.assertNotEqual(published['share_path'], saved['share_path'])
+                self.assertIsNone(published['share_path'])
+                self.assertEqual(published['share_link_type'], 'pending')
                 self.assertEqual(published['author_id'], 2)
                 self.assertEqual(self.client.get(original_url).json()['data']['html'], original_html)
 

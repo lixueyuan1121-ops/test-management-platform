@@ -21,6 +21,11 @@ def publish_html(html, fallback_url=None, *, prefer_shortlink=None, existing_url
                 if (settings.NAMI_SHORTLINK_ENABLED if prefer_shortlink is None else prefer_shortlink) and not nami_deploy.is_short_url(url):
                     log.warning('HTML publication returned the direct link; short-link service unavailable')
                 return {'url': url, 'hosting': 'nami'}
+        except nami_deploy.NamiDeployError as exc:
+            if existing_url and prefer_shortlink:
+                log.warning('为已上传的 HTML 重试生成短链失败：%s', exc)
+            else:
+                log.warning('HTML 上传或发布失败，稍后可重试')
         except Exception:
             log.warning('HTML publication unavailable; preserving the existing report link for retry')
     if existing_url:

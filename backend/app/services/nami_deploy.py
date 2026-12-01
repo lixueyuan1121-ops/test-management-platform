@@ -211,21 +211,21 @@ def _get_short(vm_id: str, base_url: str, cookie: str) -> str:
                           headers={"Content-Type": "application/json", "cookie": cookie},
                           timeout=15)
     except requests.RequestException as e:
-        raise NamiDeployError(f"取短链网络异常:{e}")
+        raise NamiDeployError(f"取短链网络异常:{type(e).__name__}")
     if r.status_code == 401:
-        raise NamiAuthError("Nami 登录态已失效")
+        raise NamiAuthError("取短链登录态已失效 (HTTP 401)")
     if r.status_code != 200:
-        raise NamiDeployError(f"取短链 HTTP {r.status_code}:{r.text[:200]}")
+        raise NamiDeployError(f"取短链 HTTP {r.status_code}")
     try:
         data = r.json()
     except ValueError:
-        raise NamiDeployError(f"取短链响应非 JSON:{r.text[:200]}")
+        raise NamiDeployError("取短链响应非 JSON")
     if isinstance(data, dict) and data.get("code") == 110005:
-        raise NamiAuthError("Nami 登录态已失效")
+        raise NamiAuthError("取短链登录态已失效 (code=110005)")
     if not isinstance(data, dict) or data.get("code") != 0:
         code = data.get("code") if isinstance(data, dict) else "?"
-        msg = data.get("msg") if isinstance(data, dict) else ""
-        raise NamiDeployError(f"取短链失败:code={code} msg={msg}")
+        safe_code = code if isinstance(code, int) else "unknown"
+        raise NamiDeployError(f"取短链失败:code={safe_code}")
     short = data.get("data", {}).get("shor_url") if isinstance(data.get("data"), dict) else ""
     if not is_short_url(short):
         raise NamiDeployError("取短链响应未返回有效的 zhaomi.cn 短链")
@@ -235,7 +235,8 @@ def _get_short(vm_id: str, base_url: str, cookie: str) -> str:
 def _short_with_recovery(vm_id: str, base_url: str, cookie: str) -> str:
     try:
         return _get_short(vm_id, base_url, cookie)
-    except NamiAuthError:
+    except NamiAuthError as exc:
+        logger.warning("%s；尝试恢复服务端登录态", exc)
         from app.services.nami_auth_recovery import renew_cookie
         # Recovery validates against this same uploaded report and returns its URL.
         _, short = renew_cookie(cookie, probe_base_url=base_url, vm_id=vm_id)

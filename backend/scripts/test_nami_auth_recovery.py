@@ -106,6 +106,13 @@ class RecoveryTests(unittest.TestCase):
         self.login.assert_called_once()
         self.assertEqual(self.cookie_path.read_bytes(), self.original)
 
+    def test_changed_terms_identified_on_first_failure_and_on_retry(self):
+        self.login.side_effect = recovery.LoginWorkerError(24)
+        for _ in range(2):
+            with self.assertRaisesRegex(deploy.NamiDeployError, '条款.*确认'):
+                self.renew()
+        self.login.assert_called_once()
+
     def test_runtime_failure_has_persistent_cooldown(self):
         self.login.side_effect = recovery.LoginWorkerError(22)
         with self.assertRaises(deploy.NamiDeployError):

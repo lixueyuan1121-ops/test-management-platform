@@ -18,6 +18,7 @@ from app.services import nami_deploy as nd
 log = logging.getLogger(__name__)
 COOLDOWN_SECONDS = 15 * 60
 WORKER_TIMEOUT = 110
+TERMS_CONFIRMATION_REQUIRED = 'Nami 当前登录条款需要管理员确认'
 
 
 def config_path():
@@ -147,6 +148,8 @@ def renew_cookie(failed_cookie, *, probe_base_url=None, vm_id=None, setup=False,
             now = time.time()
             if not setup and state.get('fingerprint') == fingerprint:
                 if state.get('manual_required'):
+                    if state.get('reason') == 24:
+                        raise nd.NamiDeployError(TERMS_CONFIRMATION_REQUIRED)
                     raise nd.NamiDeployError('Nami 自动登录需要人工验证或更新账号密码')
                 if now - state.get('attempt_at', 0) < COOLDOWN_SECONDS:
                     raise nd.NamiDeployError('Nami 自动登录处于冷却期，请稍后重试')
@@ -182,6 +185,8 @@ def renew_cookie(failed_cookie, *, probe_base_url=None, vm_id=None, setup=False,
                              manual_required=code in (20, 21, 23, 24, 25) or isinstance(error, nd.NamiAuthError))
                 _atomic_json(state_path, state)
                 log.warning('Nami automatic login failed (reason=%s, manual_required=%s)', code, state['manual_required'])
+                if code == 24:
+                    raise nd.NamiDeployError(TERMS_CONFIRMATION_REQUIRED) from None
                 raise nd.NamiDeployError('Nami 自动补救未完成，保留原 Cookie；请检查自动登录状态') from None
             state.update(status='success', completed_at=time.time())
             _atomic_json(state_path, state)

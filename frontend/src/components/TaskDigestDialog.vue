@@ -18,7 +18,7 @@
     <div v-if="shareUrl" class="digest-share">
       <span>在线 HTML：</span><el-link :href="shareUrl" target="_blank" rel="noopener noreferrer" type="primary">{{ shareUrl }}</el-link>
       <el-button size="small" :disabled="manualIncomplete || publishing" @click="copyLink">复制链接</el-button>
-      <span class="share-note">{{ draft.share_hosting === 'nami' ? '与测评报告使用同一在线发布服务，持有链接可查看' : '登录平台后，项目成员可查看本次发布内容' }}</span>
+      <span class="share-note">持有短链可查看本次发布内容</span>
     </div>
     <div v-if="shareUrl && draft.manual_url" class="digest-share">
       <span>使用说明和相关案例详见</span>
@@ -26,14 +26,14 @@
     </div>
     <el-alert v-if="shareUrl && manualIncomplete" class="shortlink-warning" type="warning" :closable="false"
       :title="draft.manual_error || '手册短链尚未生成，请稍后重试。'" />
-    <div v-if="!shareUrl && draft.share_path" class="share-note">正文已修改，请重新发布 HTML 生成新链接。</div>
-    <el-alert v-if="shareUrl && draft.share_link_type !== 'short'" class="shortlink-warning" type="warning" :closable="false" title="短链尚未生成，日报已保存。当前链接可临时查看，稍后可重试生成短链；持续失败请联系管理员。" />
+    <div v-if="draft.share_path && !currentPublication" class="share-note">正文已修改，请重新发布 HTML 生成新链接。</div>
+    <el-alert v-if="currentPublication && !shareUrl" class="shortlink-warning" type="warning" :closable="false" title="日报已保存，HTML 短链尚未生成，可稍后重试。" />
     <template #footer>
       <span v-if="savedAt" class="saved-at">已保存 {{ savedAt }}</span>
       <el-button :disabled="publishing" @click="close">关闭</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('md')">导出 Markdown</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('txt')">导出文本</el-button>
-      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ shareUrl && (draft.share_link_type !== 'short' || manualIncomplete) ? '重试生成短链' : '发布 HTML 报告' }}</el-button>
+      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && (!shareUrl || manualIncomplete) ? '重试生成短链' : '发布 HTML 报告' }}</el-button>
       <el-button v-if="!readOnly" type="primary" :disabled="loading || publishing || !draft.content" :loading="saving" @click="save">保存日报</el-button>
     </template>
     <el-dialog :model-value="!!manualCopy" title="手动复制发布内容" width="min(560px, 92vw)" append-to-body @close="manualCopy = ''">
@@ -73,11 +73,13 @@ const loading = ref(false), saving = ref(false), error = ref(''), savedAt = ref(
 const history = ref([]), historyVisible = ref(false), historyLoading = ref(false), historyError = ref(false)
 let savedSnapshot = ''
 const snapshot = () => JSON.stringify([draft.title, draft.content, draft.report_date])
-const shareUrl = computed(() => draft.share_path && snapshot() === publishedSnapshot.value
-  ? new URL(draft.share_path, window.location.origin).href : '')
+const currentPublication = computed(() => snapshot() === publishedSnapshot.value)
+const shareUrl = computed(() => currentPublication.value && draft.share_link_type === 'short'
+  ? draft.share_path || '' : '')
 const manualIncomplete = computed(() => ['failed', 'pending'].includes(draft.manual_status))
 const manualCopy = ref('')
 async function copyLink() {
+  if (!shareUrl.value || manualIncomplete.value || publishing.value) return
   const text = digestShareText(draft, shareUrl.value)
   try {
     await navigator.clipboard.writeText(text)
@@ -99,9 +101,9 @@ async function publish() {
     draft.author_id = result.author_id; draft.author_name = result.author_name
     publishedSnapshot.value = requestedSnapshot; savedSnapshot = requestedSnapshot
     savedAt.value = new Date().toLocaleTimeString()
-    if (manualIncomplete.value) ElMessage.warning('日报已保存，功能手册短链待重试')
-    else if (result.share_link_type === 'short') ElMessage.success('日报已保存，HTML 短链已生成')
-    else ElMessage.warning('日报已保存，但短链暂未生成，请稍后重试')
+    if (result.share_link_type !== 'short') ElMessage.warning('日报已保存，但短链暂未生成，请稍后重试')
+    else if (manualIncomplete.value) ElMessage.warning('日报已保存，功能手册短链待重试')
+    else ElMessage.success('日报已保存，HTML 短链已生成')
   } finally { publishing.value = false }
 }
 async function allowDiscard() {
@@ -141,7 +143,7 @@ async function showHistory() {
 }
 async function restore(row) {
   if (!await allowDiscard()) return
-  Object.assign(draft, row); savedSnapshot = snapshot(); publishedSnapshot.value = row.share_path ? snapshot() : ''; savedAt.value = ''; error.value = ''; historyVisible.value = false
+  Object.assign(draft, row); savedSnapshot = snapshot(); publishedSnapshot.value = (row.share_path || row.share_link_type === 'pending') ? snapshot() : ''; savedAt.value = ''; error.value = ''; historyVisible.value = false
   tab.value = readOnly.value ? 'preview' : 'edit'
 }
 onMounted(() => props.context.history ? showHistory() : generate())

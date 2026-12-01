@@ -18,6 +18,26 @@ class ReportPublishingTests(unittest.TestCase):
             self.assertEqual(service.publish_html('html', '/d/test', prefer_shortlink=True, existing_url=old), {'url': old, 'hosting': 'nami'})
             deploy.assert_not_called()
 
+    def test_retry_logs_provider_auth_code_and_recovery_failure_without_credentials(self):
+        nd = service.nami_deploy
+        from unittest.mock import Mock
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 110005, 'msg': 'sensitive-provider-body'}
+        old = 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html'
+        with (patch.object(service.settings, 'NAMI_DEPLOY_ENABLED', True),
+              patch.object(nd, 'is_configured', return_value=True),
+              patch.object(nd, '_read_vm_id', return_value='test-vm'),
+              patch.object(nd, '_read_cookie', return_value='sensitive-test-cookie'),
+              patch.object(nd.requests, 'post', return_value=response),
+              patch('app.services.nami_auth_recovery.renew_cookie',
+                    side_effect=nd.NamiDeployError('Nami 自动登录未启用')),
+              self.assertLogs(level='WARNING') as logs):
+            service.publish_html('html', prefer_shortlink=True, existing_url=old)
+        recorded = '\n'.join(logs.output)
+        self.assertIn('110005', recorded)
+        self.assertIn('Nami 自动登录未启用', recorded)
+        self.assertNotIn('sensitive-', recorded)
+
     def test_existing_shortlink_is_stable_without_network_calls(self):
         with patch.object(service.nami_deploy, 'deploy_html') as deploy, patch.object(service.nami_deploy, 'shorten_uploaded_url') as shorten:
             self.assertEqual(service.publish_html('html', '/d/test', prefer_shortlink=True, existing_url='https://report.zhaomi.cn/')['url'], 'https://report.zhaomi.cn/')
