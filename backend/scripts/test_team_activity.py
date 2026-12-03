@@ -1,9 +1,11 @@
 """Run from backend with .venv/bin/python -m unittest scripts.test_team_activity."""
 from datetime import date, datetime, time, timedelta, timezone
 from unittest import TestCase
+from unittest.mock import patch
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.dialects.sqlite import DATETIME
 from sqlalchemy.orm import Session
 
 from app.api.stats import team_activity
@@ -61,6 +63,37 @@ class TeamActivityTests(TestCase):
         with self.assertRaises(HTTPException) as denied:
             self.board(4)
         self.assertEqual(denied.exception.status_code, 403)
+
+    def test_database_returns_text_timestamps(self):
+        # Retain the real SQL and grouping but let the DB adapter return its native text.
+        utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        local = utc + timedelta(hours=8)
+        self.db.add_all([
+            Task(id=1, project_id=1, assigned_by=2, assigned_to=2, title="进行中",
+                 assigned_date=utc.date(), status="testing", updated_at=local),
+            Task(id=2, project_id=1, assigned_by=2, assigned_to=2, title="已上线",
+                 assigned_date=utc.date(), status="online", online_at=utc),
+            EvalRun(project_id=1, enqueued_by=2, status="done", finished_at=local),
+        ])
+        self.db.commit()
+        with patch.object(DATETIME, "result_processor", return_value=None), patch(
+            "app.services.team_activity.db_now", return_value=local
+        ):
+            member = next(m for m in self.board()["members"] if m["user_id"] == 2)
+        self.assertEqual([i["title"] for i in member["active"]], ["进行中"])
+        self.assertCountEqual([i["kind"] for i in member["recent"]], ["task", "eval"])
+        for item in member["active"] + member["recent"]:
+            self.assertEqual(item["when"], utc.replace(tzinfo=timezone.utc))
+
+    def test_active_eval_with_legacy_zero_date(self):
+        self.db.add(EvalRun(id=1, project_id=1, enqueued_by=2, status="running"))
+        self.db.flush()
+        self.db.execute(text("UPDATE eval_run SET updated_at='0000-00-00 00:00:00' WHERE id=1"))
+        self.db.commit()
+        with patch.object(DATETIME, "result_processor", return_value=None):
+            member = next(m for m in self.board()["members"] if m["user_id"] == 2)
+        self.assertEqual(len(member["active"]), 1)
+        self.assertIsNone(member["active"][0]["when"])
 
     def test_eval_batch_attribution_and_mixed_results(self):
         now = datetime.now(timezone.utc).replace(tzinfo=None)

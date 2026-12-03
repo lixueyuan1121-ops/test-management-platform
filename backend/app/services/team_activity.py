@@ -11,6 +11,20 @@ from app.models import EvalQuery, EvalRun, EvalTask, ProjectMember, ReleaseRecor
 SHANGHAI = timezone(timedelta(hours=8))
 
 
+def _utc_stamp(value, offset=timedelta(0)):
+    """驱动可能返回日期文本；MySQL 零日期没有可用于排序的时间。"""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc)
+    return (value - offset).replace(tzinfo=timezone.utc)
+
+
 def _task_items(db, pid, since, db_offset):
     # 上线/关闭时间由应用写 UTC。老任务缺少终态时间时取数据库的最后更新时间。
     terminal_at = case((Task.status == TaskStatus.online, Task.online_at), else_=Task.closed_at)
@@ -23,12 +37,15 @@ def _task_items(db, pid, since, db_offset):
     for task in rows:
         done = task.status in (TaskStatus.online, TaskStatus.closed)
         stamp = task.online_at if task.status == TaskStatus.online else task.closed_at
-        when = stamp if done and stamp else task.updated_at - db_offset
+        terminal_time = _utc_stamp(stamp) if done else None
+        when = terminal_time or _utc_stamp(task.updated_at, db_offset)
+        if done and (when is None or when < since.replace(tzinfo=timezone.utc)):
+            continue
         item = {
             "kind": "task", "id": task.id, "title": task.title, "status": task.status.value,
             "note": (task.conclusion or task.close_note if done else task.progress_note) or "",
-            "estimated_date": done and stamp is None,
-            "when": when.replace(tzinfo=timezone.utc),
+            "estimated_date": done and terminal_time is None,
+            "when": when,
         }
         for uid in task.assigned_to_ids or [None]:
             yield uid, done, item
@@ -58,6 +75,9 @@ def _eval_items(db, pid, since, db_offset):
             .group_by(run.enqueued_by, run.batch_id, run.eval_task_id, single_id)
             .having(or_(active > 0, finished >= since + db_offset)))
     for row in rows:
+        when = _utc_stamp(row.stamp, db_offset)
+        if not row.active and (when is None or when < since.replace(tzinfo=timezone.utc)):
+            continue
         status = "已结束"
         if row.active:
             status = "排队中" if row.pending == row.total else "进行中"
@@ -80,7 +100,7 @@ def _eval_items(db, pid, since, db_offset):
         yield row.enqueued_by, not row.active, {
             "kind": "eval", "id": row.id, "task_id": row.eval_task_id, "batch_id": row.batch_id,
             "title": title, "status": status, "note": " · ".join(note),
-            "when": (row.stamp - db_offset).replace(tzinfo=timezone.utc),
+            "when": when,
         }
 
 
@@ -106,7 +126,7 @@ def project_activity(db: Session, pid: int):
     members = []
     for uid, group in groups.items():
         for items in group.values():
-            items.sort(key=lambda item: (item["when"], item["kind"], item["id"]), reverse=True)
+            items.sort(key=lambda item: (item["when"] is not None, item["when"], item["kind"], item["id"]), reverse=True)
         members.append({"user_id": uid, "name": roster.get(uid, "未指定负责人"), **group})
     members.sort(key=lambda m: (m["user_id"] is None, not bool(m["active"]), not bool(m["recent"]),
                                 m["name"], m["user_id"] or 0))
