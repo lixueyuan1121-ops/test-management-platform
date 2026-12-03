@@ -25,7 +25,7 @@ async function checkDashboard() {
       if (url.pathname === '/api/projects') data = projects
       if (url.pathname === '/api/stats/team-activity') {
         if (fail) return route.fulfill({ status: 503, json: { detail: 'test' } })
-        data = url.searchParams.get('project_id') === '1' ? { members: [], releases: [] } : {
+        data = url.searchParams.get('project_id') === '1' ? { members: [], releases: [], other_activity: { active: [{ ...task, id: 21, title: '待分配的任务', unassigned: true }], recent: [] } } : {
           members: [
             { user_id: 1, name: '小王', active: [task, evaluation, { ...task, id: 8, title: '兼容性验证', status: 'blocked' }], recent: [{ ...evaluation, id: 9, task_id: null, batch_id: null, status: '执行完成', title: '历史单条测评' }] },
             ...['晓林', '陈晨', '周宁', '李明'].map((name, index) => ({
@@ -59,12 +59,19 @@ async function checkDashboard() {
     await main.getByRole('link', { name: '登录回归' }).waitFor()
     assert.equal(await main.locator('.ring strong').innerText(), '17')
     assert.equal(await main.locator('.trend .sum').innerText(), '20')
+    const personalWork = main.getByRole('button', { name: '查看小王的工作' })
+    assert.match(await personalWork.innerText(), /功能测试\s*2/)
+    assert.match(await personalWork.innerText(), /对话测评\s*1/)
+    const badgeOf = (container, title) => container.locator('li').filter({ has: page.getByRole('link', { name: title, exact: true }) }).locator('.kind-badge')
+    assert.equal(await badgeOf(main.locator('.stream'), '登录回归').innerText(), '功能测试')
+    assert.equal(await badgeOf(main.locator('.stream'), '多轮测评').innerText(), '对话测评')
     if (process.env.BOARD_PREVIEW_PATH) await page.screenshot({ path: process.env.BOARD_PREVIEW_PATH })
     await main.getByRole('button', { name: '查看陈晨的工作' }).click()
     await main.getByRole('heading', { name: '陈晨的工作动态' }).waitFor()
     await main.getByRole('button', { name: '查看小王的工作' }).click()
     await main.getByRole('button', { name: '阻塞 1' }).click()
     await page.getByRole('dialog').getByRole('link', { name: '兼容性验证' }).waitFor()
+    assert.equal(await badgeOf(page.getByRole('dialog'), '兼容性验证').innerText(), '功能测试')
     await page.keyboard.press('Escape')
     await main.getByRole('button', { name: /2026-12-03，功能测试/ }).click()
     await page.getByRole('dialog').getByRole('link', { name: '历史单条测评' }).waitFor()
@@ -90,14 +97,19 @@ async function checkDashboard() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
     await main.getByRole('combobox', { name: '当前项目' }).click()
     await page.getByRole('option', { name: '第一项目' }).click()
-    await main.getByText('当前项目暂无成员和工作记录').waitFor()
+    await main.getByText('当前项目暂无已启用成员').waitFor()
     assert.equal(await main.getByText('登录回归', { exact: true }).count(), 0)
+    assert.equal(await main.locator('.roster .person').count(), 0)
+    assert.equal(await main.locator('.ring strong').innerText(), '1')
+    await main.getByRole('button', { name: '待分配 1' }).click()
+    await page.getByRole('dialog').getByRole('link', { name: '待分配的任务' }).waitFor()
+    await page.keyboard.press('Escape')
     fail = true
     await main.getByRole('button', { name: '刷新' }).click()
     await main.getByText('团队工作动态加载失败').waitFor()
     fail = false
     await main.getByRole('button', { name: '重试' }).click()
-    await main.getByText('当前项目暂无成员和工作记录').waitFor()
+    await main.getByText('当前项目暂无已启用成员').waitFor()
     assert.deepEqual(errors, [])
     console.log('PASS team dashboard navigation, project switch, retry and mobile')
   } finally {

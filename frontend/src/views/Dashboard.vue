@@ -38,15 +38,23 @@
         <section class="surface roster">
           <header class="card-head"><h2>成员工作分布</h2><small>{{ summary.people }} 位成员</small></header>
           <div class="legend"><span><i class="active"></i>正在做</span><span><i class="done"></i>近 7 天完成</span></div>
-          <p v-if="!members.length" class="muted">当前项目暂无成员和工作记录</p>
+          <p v-if="!members.length" class="muted">当前项目暂无已启用成员</p>
           <div v-else class="roster-scroll">
-            <button v-for="m in members" :key="memberKey(m)" class="person" :aria-label="'查看' + m.name + '的工作'"
-              :aria-pressed="focusMember === m" @click="focus(m)">
+            <button v-for="{ member: m, counts } in workloads" :key="memberKey(m)" class="person" :aria-label="'查看' + m.name + '的工作'"
+              :aria-describedby="'work-kinds-' + memberKey(m)" :aria-pressed="focusMember === m" @click="focus(m)">
               <span class="name">{{ m.name }}</span>
               <span class="track" :title="'正在做 ' + m.active.length + ' 项，近 7 天完成 ' + m.recent.length + ' 项'">
                 <i class="active" :style="{width: m.active.length / peak * 100 + '%'}"></i><i class="done" :style="{width:m.recent.length / peak * 100 + '%'}"></i>
               </span>
               <b>{{ loadOf(m) }}</b><el-icon><ArrowRight /></el-icon>
+              <span class="work-kinds" :id="'work-kinds-' + memberKey(m)">
+                <template v-if="m.active.length">
+                  <span>正在做</span>
+                  <ActivityKindBadge v-if="counts.task" kind="task" :count="counts.task" />
+                  <ActivityKindBadge v-if="counts.eval" kind="eval" :count="counts.eval" />
+                </template>
+                <span v-else>暂无进行中的工作</span>
+              </span>
             </button>
           </div>
         </section>
@@ -92,6 +100,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Refresh, ArrowRight, Warning, User, List, Monitor, Notebook } from '@element-plus/icons-vue'
 import WorkspacePage from '@/components/WorkspacePage.vue'
 import MemberActivityList from '@/components/MemberActivityList.vue'
+import ActivityKindBadge from '@/components/ActivityKindBadge.vue'
 import ActivityTrend from '@/components/ActivityTrend.vue'
 import { summarizeActivity } from '@/utils/teamActivityChart'
 import { teamActivity } from '@/api'
@@ -104,6 +113,11 @@ const loading = ref(true), error = ref('')
 const selected = ref(null), detailTab = ref('active'), drill = ref(null)
 const summary = computed(() => summarizeActivity(board.value))
 const members = computed(() => board.value?.members || [])
+const workloads = computed(() => members.value.map(member => {
+  const counts = { task: 0, eval: 0 }
+  for (const item of member.active) counts[item.kind]++
+  return { member, counts }
+}))
 const loadOf = member => member.active.length + member.recent.length
 const peak = computed(() => Math.max(1, ...members.value.map(loadOf)))
 const memberKey = member => String(member.user_id ?? 'unassigned')
@@ -204,6 +218,7 @@ a:hover { text-decoration:underline; }
 .roster-scroll { max-height:240px; overflow-y:auto; }
 .person { width:100%; border:0; border-radius:7px; padding:9px 8px; background:transparent; color:var(--tech-text); display:grid; align-items:center; grid-template-columns:minmax(50px,22%) 1fr 30px 12px; gap:8px; }
 .person[aria-pressed=true],.person:hover { background:var(--tech-panel-2); }
+.work-kinds { grid-column:2 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; color:var(--tech-muted); font-size:12px; }
 .name { text-align:left; font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .track { display:flex; height:9px; border-radius:6px; overflow:hidden; background:var(--tech-line); }
 .track i { height:100%; }
@@ -215,6 +230,7 @@ a:hover { text-decoration:underline; }
 .stream { padding-top:15px; max-height:237px; overflow:auto; }
 .stream :deep(ul) { gap:0; }
 .stream :deep(li) { border-left:3px solid var(--board-task); margin:4px 0 14px; padding-left:12px; }
+.stream :deep(li.eval) { border-color:var(--board-eval); }
 .stream :deep(.item-head a) { font-size:14px; }
 .releases .card-head a,.shortcuts a { font-size:13px; }
 .timeline { margin-top:14px; display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:16px; }

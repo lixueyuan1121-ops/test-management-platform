@@ -2,15 +2,15 @@
   <p v-if="!items.length" class="empty">{{ recent ? '近 7 天暂无完成记录' : '暂无进行中的工作' }}</p>
   <template v-else>
     <ul>
-      <li v-for="item in visibleItems" :key="item.kind + item.id">
+      <li v-for="item in visibleItems" :key="item.kind + item.id" :class="item.kind">
         <div class="item-head">
+          <ActivityKindBadge :kind="item.kind" />
           <router-link :to="destination(item)">{{ item.title }}</router-link>
           <span class="state" :class="{ blocked: item.status === 'blocked' || item.status === 'at_risk' }">
             {{ statusLabel(item) }}
           </span>
         </div>
         <div class="meta">
-          <span>{{ item.kind === 'task' ? '功能测试' : '对话测评' }}</span>
           <span v-if="recent">{{ item.estimated_date ? '记录更新于 ' : '' }}{{ day.format(new Date(item.when)) }}</span>
           <span v-if="item.note">{{ item.note }}</span>
           <router-link v-if="item.kind === 'eval' && !recent" to="/device-board">设备看板</router-link>
@@ -25,6 +25,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import ActivityKindBadge from './ActivityKindBadge.vue'
 import { TASK_STATUS } from '@/utils/taskLedger'
 
 const props = defineProps({ items: { type: Array, required: true }, projectId: Number, recent: Boolean })

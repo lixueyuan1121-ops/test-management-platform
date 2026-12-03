@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta, timezone
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
-from app.core.enums import EvalRunStatus, TaskStatus
+from app.core.enums import EvalRunStatus, TaskStatus, UserStatus
 from app.db.clock import db_now
 from app.models import EvalQuery, EvalRun, EvalTask, ProjectMember, ReleaseRecord, Task, User
 
@@ -111,27 +111,29 @@ def project_activity(db: Session, pid: int):
     # 生产 MySQL 的数据库时间与 SQLite 的 UTC 时间可能相差一个时区。
     offset_minutes = round((db_now(db) - now.replace(tzinfo=None)).total_seconds() / 60)
     db_offset = timedelta(minutes=offset_minutes)
-    roster = dict(db.query(User.id, User.name).join(ProjectMember, ProjectMember.user_id == User.id)
-                  .filter(ProjectMember.project_id == pid).all())
-    groups = {uid: {"active": [], "recent": []} for uid in roster}
+    roster = db.query(User.id, User.name).join(ProjectMember, ProjectMember.user_id == User.id).filter(
+        ProjectMember.project_id == pid, User.status == UserStatus.active
+    )
+    groups = {uid: {"user_id": uid, "name": name, "active": [], "recent": []} for uid, name in roster}
+    # 未分配、已离开项目或已禁用人员的工作仍计入项目图表。
+    other = {"active": {}, "recent": {}}
     for source in (_task_items, _eval_items):
         for uid, done, item in source(db, pid, since, db_offset):
-            group = groups.setdefault(uid, {"active": [], "recent": []})
-            group["recent" if done else "active"].append(item)
+            scope = "recent" if done else "active"
+            if uid in groups:
+                groups[uid][scope].append(item)
+            else:
+                other[scope][item["kind"], item["id"]] = {**item, "unassigned": uid is None}
 
-    # 保留转组成员和平台管理员在该项目留下的工作。
-    missing = {uid for uid in groups if uid is not None and uid not in roster}
-    if missing:
-        roster.update(db.query(User.id, User.name).filter(User.id.in_(missing)).all())
-    members = []
-    for uid, group in groups.items():
-        for items in group.values():
-            items.sort(key=lambda item: (item["when"] is not None, item["when"], item["kind"], item["id"]), reverse=True)
-        members.append({"user_id": uid, "name": roster.get(uid, "未指定负责人"), **group})
-    members.sort(key=lambda m: (m["user_id"] is None, not bool(m["active"]), not bool(m["recent"]),
-                                m["name"], m["user_id"] or 0))
+    members = list(groups.values())
+    for member in members:
+        for scope in ("active", "recent"):
+            member[scope].sort(key=lambda item: (item["when"] is not None, item["when"], item["kind"], item["id"]),
+                               reverse=True)
+    members.sort(key=lambda m: (not m["active"], not m["recent"], m["name"], m["user_id"]))
     releases = (db.query(ReleaseRecord.id, ReleaseRecord.version, ReleaseRecord.sub_product,
                          ReleaseRecord.release_date, ReleaseRecord.content)
                 .filter(ReleaseRecord.project_id == pid)
                 .order_by(ReleaseRecord.release_date.desc(), ReleaseRecord.id.desc()).limit(3))
-    return {"members": members, "releases": [dict(row._mapping) for row in releases]}
+    return {"members": members, "other_activity": {scope: list(items.values()) for scope, items in other.items()},
+            "releases": [dict(row._mapping) for row in releases]}

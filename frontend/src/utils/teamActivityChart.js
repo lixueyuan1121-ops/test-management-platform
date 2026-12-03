@@ -5,7 +5,8 @@ const dateKey = milliseconds => new Date(milliseconds + beijingOffset).toISOStri
 export function summarizeActivity(board, now = Date.now()) {
   const members = board?.members || []
   const active = new Map(), recent = new Map()
-  for (const member of members) {
+  const sources = board?.other_activity ? [...members, board.other_activity] : members
+  for (const member of sources) {
     for (const item of member.active) active.set(item.kind + item.id, item)
     for (const item of member.recent) recent.set(item.kind + item.id, item)
   }
@@ -24,7 +25,7 @@ export function summarizeActivity(board, now = Date.now()) {
   }
   const current = [...active.values()]
   const blocked = current.filter(item => item.kind === 'task' && item.status === 'blocked')
-  const unassigned = members.find(m => m.user_id == null)?.active || []
+  const unassigned = board?.other_activity?.active.filter(item => item.unassigned) ?? members.find(m => m.user_id == null)?.active ?? []
   const peak = Math.max(2, ...days.map(day => day.items.length))
   return {
     days, active: current, blocked, unassigned,

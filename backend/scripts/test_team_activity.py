@@ -9,7 +9,7 @@ from sqlalchemy.dialects.sqlite import DATETIME
 from sqlalchemy.orm import Session
 
 from app.api.stats import team_activity
-from app.core.enums import ProjectRole
+from app.core.enums import ProjectRole, UserStatus
 from app.db.session import Base
 from app.models import EvalRun, EvalTask, Project, ProjectMember, ReleaseRecord, Task, User
 from app.models.task import TaskAssignee
@@ -56,13 +56,32 @@ class TeamActivityTests(TestCase):
         self.assertEqual([i["id"] for i in rows[1]["active"]], [1])
         self.assertEqual([i["id"] for i in rows[2]["active"]], [1])
         self.assertEqual([i["id"] for i in rows[2]["recent"]], [2])
-        self.assertEqual(rows[None]["active"][0]["id"], 5)
+        self.assertNotIn(None, rows)
+        self.assertTrue(any(i["id"] == 5 and i["unassigned"] for i in board["other_activity"]["active"]))
         self.assertEqual(rows[3]["active"] + rows[3]["recent"], [])
         self.assertEqual([r["version"] for r in board["releases"]], ["v3", "v2", "v1"])
         self.assertEqual(self.board(1), board)
         with self.assertRaises(HTTPException) as denied:
             self.board(4)
         self.assertEqual(denied.exception.status_code, 403)
+
+    def test_only_enabled_members_of_selected_project_appear(self):
+        self.users[1].status = UserStatus.disabled
+        self.db.add(ProjectMember(project_id=2, user_id=4, role=ProjectRole.member))
+        self.db.add_all([
+            Task(project_id=1, assigned_by=1, assigned_to=2, title="已禁用人员的任务", assigned_date=date.today()),
+            EvalRun(project_id=1, enqueued_by=4, status="running"),
+            EvalRun(project_id=2, enqueued_by=4, status="running"),
+        ])
+        self.db.commit()
+        board = self.board()
+        self.assertEqual({m["user_id"] for m in board["members"]}, {1, 3})
+        self.assertCountEqual([i["kind"] for i in board["other_activity"]["active"]], ["task", "eval"])
+        self.assertFalse(any(i["unassigned"] for i in board["other_activity"]["active"]))
+        second = team_activity(2, self.db, self.users[3])["data"]
+        self.assertEqual([m["user_id"] for m in second["members"]], [4])
+        self.assertEqual(len(second["members"][0]["active"]), 1)
+        self.assertEqual(second["other_activity"]["active"], [])
 
     def test_database_returns_text_timestamps(self):
         # Retain the real SQL and grouping but let the DB adapter return its native text.
