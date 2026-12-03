@@ -406,6 +406,9 @@ onMounted(async () => {
   if (pid.value) await load()
   const linkedTask = tasks.value.find(t => t.id === Number(route.query.task_id))
   if (linkedTask) openDetail(linkedTask)
+  if (pid.value === requestedProject && route.query.digest === 'open' && !loadError.value) {
+    openDigest(!canManage.value || !actionTasks.value.length)
+  }
 })
 
 let loadVersion = 0

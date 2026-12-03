@@ -193,6 +193,7 @@
 import { withChartTheme, themeColor, useChartTheme } from '@/utils/theme'
 
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import WorkspacePage from '@/components/WorkspacePage.vue'
 import '@/styles/workspace-overlays.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -212,6 +213,7 @@ echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendCompone
 const CHANNELS_IOS = ['App Store', '内测']
 const CHANNELS_ANDROID = ['官网', '自升级', '全渠道']
 
+const route = useRoute()
 const auth = useAuthStore()
 const app = useAppStore()
 const isAdmin = computed(() => auth.isPlatformAdmin)
@@ -310,8 +312,11 @@ onMounted(async () => {
   window.addEventListener('resize', onResize)
   try { projects.value = await app.fetchProjects() } catch { projects.value = [] }
   if (disposed) return
-  pid.value = pickDefaultProjectId(projects.value)
+  const project = projects.value.find(p => p.id === Number(route.query.project_id))
+  pid.value = project?.id || pickDefaultProjectId(projects.value)
   if (pid.value) await Promise.all([reload(), loadProducts()])
+  const release = rows.value.find(r => r.id === Number(route.query.release_id))
+  if (!disposed && project?.id === pid.value && release) openDetail(release)
   if (!disposed) await loadStats()
 })
 onBeforeUnmount(() => { disposed = true; ++listVersion; ++statsVersion; ++detailVersion; window.removeEventListener('resize', onResize); chart?.dispose() })

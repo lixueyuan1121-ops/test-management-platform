@@ -815,9 +815,12 @@ def batch_trend(project_id: int = Query(...), limit: int = Query(30, le=100),
 @router.get("/history")
 def list_history(project_id: int = Query(...), limit: int = Query(100, le=500),
                  batch_id: str | None = Query(None),
-                 db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+                 db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                 run_id: int | None = None):
     assert_project_role(db, user, project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
     q = db.query(EvalRun).filter(EvalRun.project_id == project_id)
+    if run_id is not None:
+        q = q.filter(EvalRun.id == run_id)
     if batch_id:
         q = q.filter(EvalRun.batch_id == batch_id)
     rows = q.order_by(EvalRun.id.desc()).limit(limit).all()

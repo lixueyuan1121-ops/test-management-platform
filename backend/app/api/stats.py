@@ -9,6 +9,7 @@ from app.core.enums import IssueStatus, ProjectRole, ReviewStatus, TaskStatus
 from app.db.session import get_db
 from app.models import DailyReport, ExecRun, Project, ProjectMember, RemainingIssue, Task, TestCase, User
 from app.schemas.common import ok
+from app.services.team_activity import project_activity
 from app.services.claude_runner import _SELECTOR_FIX_MARK
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -22,6 +23,12 @@ def _visible_project_ids(db: Session, user: User) -> list[int]:
         pid for (pid,) in
         db.query(ProjectMember.project_id).filter(ProjectMember.user_id == user.id).all()
     ]
+
+
+@router.get("/team-activity")
+def team_activity(project_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    assert_project_role(db, user, project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
+    return ok(project_activity(db, project_id))
 
 
 @router.get("/overview")

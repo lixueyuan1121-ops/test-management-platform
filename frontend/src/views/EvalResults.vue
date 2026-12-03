@@ -2,7 +2,7 @@
   <div class="eval-results">
     <header class="page-heading">
       <h1>对话测评结果</h1>
-      <el-select v-model="pid" aria-label="选择项目" placeholder="选择项目" class="project-select" @change="onProjectChange">
+      <el-select v-model="pid" aria-label="选择项目" placeholder="选择项目" class="project-select" @change="onProjectChange()">
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>
     </header>
@@ -415,6 +415,7 @@
 import { withChartTheme, themeColor, useChartTheme } from '@/utils/theme'
 
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, DataAnalysis, Upload, Promotion, CircleCheck, CircleClose, QuestionFilled, Search, Document, Filter } from '@element-plus/icons-vue'
 import { evalVerdictLabel, VERDICT_LABEL } from '@/utils/evalVerdict'
@@ -470,6 +471,7 @@ const VERDICT_TYPE = { pass: 'success', fail: 'danger', error: 'info' }
 const REVIEW_LABEL = { confirmed: '已认可判定', false_positive: '误报（实际通过）', false_negative: '漏报（实际有问题）' }
 const REVIEW_ICON = { confirmed: '✓', false_positive: '误', false_negative: '漏' }
 
+const route = useRoute()
 const app = useAppStore()
 const projects = ref([])
 const pid = ref(null)
@@ -659,17 +661,29 @@ onMounted(async () => {
   }
   projects.value = projRes.status === 'fulfilled' ? (projRes.value || []) : []
   if (projects.value.length) {
-    pid.value = pickDefaultProjectId(projects.value)
-    await onProjectChange()
+    const project = projects.value.find(p => p.id === Number(route.query.project_id))
+    pid.value = project?.id || pickDefaultProjectId(projects.value)
+    await onProjectChange(project && typeof route.query.batch_id === 'string' ? route.query.batch_id : null)
+    const runId = Number(route.query.run_id)
+    if (project?.id === pid.value && runId > 0) {
+      let run = rows.value.find(r => r.run_id === runId)
+      if (!run) {
+        const [linked] = await listEvalRuns(project.id, null, runId)
+        if (pid.value !== project.id) return
+        if (linked) rows.value = [linked, ...rows.value]
+        run = linked
+      }
+      if (run) openInspector(run)
+    }
   }
 })
 
-async function onProjectChange() {
+async function onProjectChange(initialBatch) {
   inspectorVisible.value = false
   inspectedRunId.value = null
   searchText.value = ''
   verdictFilter.value = null
-  batchFilter.value = null
+  batchFilter.value = typeof initialBatch === 'string' ? initialBatch : null
   expanded.value = []
   selectedRunIds.value = []
   if (!pid.value) { rows.value = []; multicaPending.value = 0; return }

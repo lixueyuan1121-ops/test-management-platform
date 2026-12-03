@@ -1,0 +1,117 @@
+"""项目工作台的只读视图。任务按测试负责人，测评按实际下发人归集。"""
+from datetime import datetime, time, timedelta, timezone
+
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import Session
+
+from app.core.enums import EvalRunStatus, TaskStatus
+from app.db.clock import db_now
+from app.models import EvalQuery, EvalRun, EvalTask, ProjectMember, ReleaseRecord, Task, User
+
+SHANGHAI = timezone(timedelta(hours=8))
+
+
+def _task_items(db, pid, since, db_offset):
+    # 上线/关闭时间由应用写 UTC。老任务缺少终态时间时取数据库的最后更新时间。
+    terminal_at = case((Task.status == TaskStatus.online, Task.online_at), else_=Task.closed_at)
+    terminal = Task.status.in_([TaskStatus.online, TaskStatus.closed])
+    rows = db.query(Task).filter(
+        Task.project_id == pid,
+        or_(~terminal, terminal_at >= since,
+            terminal_at.is_(None) & (Task.updated_at >= since + db_offset)),
+    )
+    for task in rows:
+        done = task.status in (TaskStatus.online, TaskStatus.closed)
+        stamp = task.online_at if task.status == TaskStatus.online else task.closed_at
+        when = stamp if done and stamp else task.updated_at - db_offset
+        item = {
+            "kind": "task", "id": task.id, "title": task.title, "status": task.status.value,
+            "note": (task.conclusion or task.close_note if done else task.progress_note) or "",
+            "estimated_date": done and stamp is None,
+            "when": when.replace(tzinfo=timezone.utc),
+        }
+        for uid in task.assigned_to_ids or [None]:
+            yield uid, done, item
+
+
+def _eval_items(db, pid, since, db_offset):
+    # 普通下发、测评任务批次、没有批次号的历史单条执行都可见。
+    run = EvalRun
+    single_id = case((run.batch_id.is_(None), run.id))
+
+    def count_state(*states):
+        return func.sum(case((run.status.in_(states), 1), else_=0))
+
+    active = count_state(EvalRunStatus.pending, EvalRunStatus.running, EvalRunStatus.judging)
+    finished = func.max(func.coalesce(run.finished_at, run.updated_at))
+    rows = (db.query(run.enqueued_by, run.batch_id, run.eval_task_id,
+                     func.min(run.id).label("id"), func.min(EvalTask.name).label("task_name"),
+                     func.min(EvalQuery.title).label("query_name"), func.count().label("total"),
+                     active.label("active"), count_state(EvalRunStatus.pending).label("pending"),
+                     count_state(EvalRunStatus.failed).label("failed"),
+                     count_state(EvalRunStatus.cancelled).label("cancelled"),
+                     func.min(run.runner).label("runner"), func.count(func.distinct(run.runner)).label("devices"),
+                     finished.label("stamp"))
+            .outerjoin(EvalTask, EvalTask.id == run.eval_task_id)
+            .outerjoin(EvalQuery, EvalQuery.id == run.eval_query_id)
+            .filter(run.project_id == pid)
+            .group_by(run.enqueued_by, run.batch_id, run.eval_task_id, single_id)
+            .having(or_(active > 0, finished >= since + db_offset)))
+    for row in rows:
+        status = "已结束"
+        if row.active:
+            status = "排队中" if row.pending == row.total else "进行中"
+        elif row.cancelled == row.total:
+            status = "已取消"
+        elif not row.failed and not row.cancelled:
+            status = "执行完成"
+        note = [f"已结束 {row.total - row.active}/{row.total} 项"]
+        if row.failed:
+            note.append(f"失败 {row.failed} 项")
+        if row.cancelled:
+            note.append(f"取消 {row.cancelled} 项")
+        if row.devices > 1:
+            note.append(f"{row.devices} 台执行机")
+        elif row.runner and row.runner != "auto":
+            note.append(row.runner)
+        title = row.task_name or row.query_name or f"测评执行 #{row.id}"
+        if not row.task_name and row.total > 1:
+            title = f"{title} 等 {row.total} 项"
+        yield row.enqueued_by, not row.active, {
+            "kind": "eval", "id": row.id, "task_id": row.eval_task_id, "batch_id": row.batch_id,
+            "title": title, "status": status, "note": " · ".join(note),
+            "when": (row.stamp - db_offset).replace(tzinfo=timezone.utc),
+        }
+
+
+def project_activity(db: Session, pid: int):
+    now = datetime.now(timezone.utc)
+    since_day = now.astimezone(SHANGHAI).date() - timedelta(days=6)
+    since = datetime.combine(since_day, time.min, SHANGHAI).astimezone(timezone.utc).replace(tzinfo=None)
+    # 生产 MySQL 的数据库时间与 SQLite 的 UTC 时间可能相差一个时区。
+    offset_minutes = round((db_now(db) - now.replace(tzinfo=None)).total_seconds() / 60)
+    db_offset = timedelta(minutes=offset_minutes)
+    roster = dict(db.query(User.id, User.name).join(ProjectMember, ProjectMember.user_id == User.id)
+                  .filter(ProjectMember.project_id == pid).all())
+    groups = {uid: {"active": [], "recent": []} for uid in roster}
+    for source in (_task_items, _eval_items):
+        for uid, done, item in source(db, pid, since, db_offset):
+            group = groups.setdefault(uid, {"active": [], "recent": []})
+            group["recent" if done else "active"].append(item)
+
+    # 保留转组成员和平台管理员在该项目留下的工作。
+    missing = {uid for uid in groups if uid is not None and uid not in roster}
+    if missing:
+        roster.update(db.query(User.id, User.name).filter(User.id.in_(missing)).all())
+    members = []
+    for uid, group in groups.items():
+        for items in group.values():
+            items.sort(key=lambda item: (item["when"], item["kind"], item["id"]), reverse=True)
+        members.append({"user_id": uid, "name": roster.get(uid, "未指定负责人"), **group})
+    members.sort(key=lambda m: (m["user_id"] is None, not bool(m["active"]), not bool(m["recent"]),
+                                m["name"], m["user_id"] or 0))
+    releases = (db.query(ReleaseRecord.id, ReleaseRecord.version, ReleaseRecord.sub_product,
+                         ReleaseRecord.release_date, ReleaseRecord.content)
+                .filter(ReleaseRecord.project_id == pid)
+                .order_by(ReleaseRecord.release_date.desc(), ReleaseRecord.id.desc()).limit(3))
+    return {"members": members, "releases": [dict(row._mapping) for row in releases]}

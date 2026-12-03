@@ -32,6 +32,7 @@ export const copyYesterday = (project_id, target_date) => http.post('/tasks/copy
 export const listReports = (project_id, date) => http.get('/daily-reports', { params: { project_id, date } })
 export const upsertReport = (data) => http.post('/daily-reports', data)
 
+export const teamActivity = project_id => http.get('/stats/team-activity', { params: { project_id } })
 export const dailyStats = (project_id, date) => http.get('/stats/daily', { params: { project_id, date } })
 
 // 首页跨项目汇总：今日 KPI + 近 7 天趋势（平台管理员看全部/成员看参与项目）
@@ -236,7 +237,7 @@ export async function pollAiJobs(jobIds, { interval = 2000, onProgress } = {}) {
 // 异常会话（is_abnormal=判定 fail）列表，供复核/推送
 export const listAbnormalEvalRuns = (projectId) => http.get('/eval-judge/abnormal', { params: { project_id: projectId } })
 // eval 执行历史（子项2 端点 /eval-queue/history；此前未在 api 封装，新增）；返回 _to_out 列表（含 payload/status/verdict）
-export const listEvalRuns = (projectId, batchId) => http.get('/eval-queue/history', { params: { project_id: projectId, ...(batchId ? { batch_id: batchId } : {}) } })
+export const listEvalRuns = (projectId, batchId, runId) => http.get('/eval-queue/history', { params: { project_id: projectId, ...(batchId ? { batch_id: batchId } : {}), run_id: runId } })
 // 批次趋势(每批次一个点:通过率/均分),测评结果页趋势曲线用
 export const evalBatchTrend = (projectId) => http.get('/eval-queue/trend', { params: { project_id: projectId } })
 
