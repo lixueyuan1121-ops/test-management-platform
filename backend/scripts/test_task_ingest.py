@@ -1,6 +1,7 @@
 """提测自动录入 / 管理员派单 / 持久通知重试；全部使用隔离库与模拟推推。"""
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, Mock, patch
 
@@ -155,6 +156,62 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(retry['task']['assigned_to'], 3)
         self.assertEqual(self.sender.call_count, 1)
         self.assertTrue(self.ingest(source_message_id='different-message')['created'])
+
+    def test_deleted_ingest_stays_deleted_after_next_day_replay(self):
+        task = self.ingest(assigned_date='2026-12-02')['task']
+        self.assertEqual(self.client.delete(f"/api/tasks/{task['id']}", headers=self.headers).status_code, 200)
+        for day in ('2026-12-03', '2026-12-04'):
+            self.assertEqual(self.ingest(assigned_date=day), {'created': False, 'deleted': True, 'task': None})
+            rows = self.client.get('/api/tasks', params={'project_id': 1, 'date': day}, headers=self.headers)
+            self.assertEqual(rows.json()['data'], [])
+        self.assertTrue(self.ingest(source_message_id='new-same-title')['created'])
+
+    def test_deleting_a_preexisting_ingest_without_receipt(self):
+        from app.models.task import TaskSourceReceipt
+        task = self.ingest()['task']
+        with self.sessions() as db:
+            db.query(TaskSourceReceipt).delete()
+            db.commit()
+        self.assertEqual(self.client.delete(f"/api/tasks/{task['id']}", headers=self.headers).status_code, 200)
+        self.assertTrue(self.ingest()['deleted'])
+
+    def test_concurrent_replays_create_one_task(self):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: self.ingest(), range(3)))
+        self.assertEqual(sum(r['created'] for r in results), 1)
+        self.assertEqual(len({r['task']['id'] for r in results}), 1)
+
+    def test_deleted_message_key_is_scoped_to_project(self):
+        task = self.ingest()['task']
+        self.client.delete(f"/api/tasks/{task['id']}", headers=self.headers)
+        response = self.client.post('/api/tasks/ingest', json={**self.payload, 'project_id': 2},
+                                    headers={'Authorization': f'Bearer {create_access_token("1")}'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['data']['created'])
+
+    def test_concurrent_copy_retries_create_one_copy(self):
+        self.create_manual(assigned_date='2026-12-02', assigned_to=3)
+        def copy(_):
+            response = self.client.post('/api/tasks/copy', params={'project_id': 1, 'target_date': '2026-12-03'},
+                                        headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()['data']['copied']
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            self.assertEqual(sum(pool.map(copy, range(3))), 1)
+
+    def test_copy_retry_preserves_deletion_and_allows_new_same_title_source(self):
+        first = self.create_manual(assigned_date='2026-12-02', assigned_to=3)
+        params = {'project_id': 1, 'target_date': '2026-12-03'}
+        def copy():
+            return self.client.post('/api/tasks/copy', params=params, headers=self.headers).json()['data']['copied']
+        self.assertEqual(copy(), 1)
+        self.assertEqual(copy(), 0)
+        with self.sessions() as db:
+            copied_id = db.query(Task.id).filter(Task.id != first['id']).scalar()
+        self.assertEqual(self.client.delete(f'/api/tasks/{copied_id}', headers=self.headers).status_code, 200)
+        self.assertEqual(copy(), 0)
+        self.create_manual(assigned_date='2026-12-02', assigned_to=3)
+        self.assertEqual(copy(), 1)
 
     def test_assignment_sends_once_to_dedicated_group(self):
         tid = self.ingest()['task']['id']

@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.models import Project, Task, User
 from app.schemas.common import ok
 from app.schemas.task import TaskIngest
+from app.services.task_replay import claim_task_source
 
 router = APIRouter(prefix='/api/tasks', tags=['tasks'])
 
@@ -60,6 +61,13 @@ def ingest_task(body: TaskIngest, db: Session = Depends(get_db), user: User = De
     existing = db.query(Task).filter_by(ingest_key=key).first()
     if existing:
         return ok({'created': False, 'task': _to_out(db, existing)})
+    if not claim_task_source(db, key):
+        # Start a fresh read after a concurrent insert/delete (MySQL repeatable read).
+        db.rollback()
+        existing = db.query(Task).filter_by(ingest_key=key).first()
+        if existing:
+            return ok({'created': False, 'task': _to_out(db, existing)})
+        return ok({'created': False, 'deleted': True, 'task': None})
     values = body.model_dump(exclude={'assigned_date'})
     # 提测内容直接作为功能/需求，避免调用方的摘要丢掉完整任务说明。
     values['title'] = body.description

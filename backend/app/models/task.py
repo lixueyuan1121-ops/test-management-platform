@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import LargeBinary, String, Text, Date, DateTime, Enum, ForeignKey, Numeric, Boolean, func
+from sqlalchemy import BigInteger, LargeBinary, String, Text, Date, DateTime, Enum, ForeignKey, Numeric, Boolean, func
 from sqlalchemy.dialects.mysql import LONGBLOB, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -83,3 +83,11 @@ class TaskAssignee(Base):
     __tablename__ = "task_assignee"
     task_id: Mapped[int] = mapped_column(ForeignKey("task.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class TaskSourceReceipt(Base):
+    """Consumed source keys outlive the ingested or copied task."""
+    __tablename__ = "task_source_receipt"
+
+    source_key: Mapped[str] = mapped_column(String(96), primary_key=True)
+    copy_source_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)

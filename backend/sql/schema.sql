@@ -114,6 +114,14 @@ CREATE TABLE `task` (
   CONSTRAINT `fk_task_to` FOREIGN KEY (`assigned_to`) REFERENCES `user`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ---------- 提测消息与跨日复制的去重记录 ----------
+CREATE TABLE `task_source_receipt` (
+  `source_key` VARCHAR(96) NOT NULL,
+  `copy_source_id` BIGINT DEFAULT NULL,
+  PRIMARY KEY (`source_key`),
+  KEY `ix_task_source_receipt_copy_source_id` (`copy_source_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ---------- 提测任务人工派单通知（持久重试） ----------
 CREATE TABLE `task_assignment_notice` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,

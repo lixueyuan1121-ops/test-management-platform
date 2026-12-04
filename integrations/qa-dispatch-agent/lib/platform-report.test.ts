@@ -156,7 +156,7 @@ test('reconcileEntriesWithPlatform: 平台 online 领先 testing → board 置 d
 });
 
 
-type MockOptions = { tasks?: any[]; staleList?: boolean; failIds?: string[]; failIngest?: boolean };
+type MockOptions = { deleted?: boolean; tasks?: any[]; staleList?: boolean; failIds?: string[]; failIngest?: boolean };
 async function withPlatform(run: (cfg: PlatformConfig, state: any) => Promise<void>, options: MockOptions = {}) {
   const state = { tasks: structuredClone(options.tasks ?? []), posts: [] as any[], patches: [] as any[], nextId: 100 };
   const server = http.createServer(async (req, res) => {
@@ -172,6 +172,7 @@ async function withPlatform(run: (cfg: PlatformConfig, state: any) => Promise<vo
     }
     if (req.method === 'POST' && req.url === '/api/tasks/ingest') {
       state.posts.push(body);
+      if (options.deleted) return void respond({ created: false, deleted: true, task: null });
       if (options.failIngest || options.failIds?.includes(body.source_message_id)) {
         res.statusCode = 503;
         return void res.end(JSON.stringify({ code: 503, msg: 'test unavailable' }));
@@ -301,6 +302,19 @@ test('同需求链接不同业务内容不合并，来源不同的消息不靠�
     source_group_id: SOURCE_GROUP_ID }], submission), null);
   assert.throws(() => findExistingTaskForReport([{ id: 1, title: submission.description },
     { id: 2, title: submission.description }], submission), /ambiguous-existing-task/);
+});
+
+test('平台已删除的原消息不会重复补报', async () => {
+  await withPlatform(async (cfg, state) => {
+    const candidate = { ...submission };
+    const result = await reportEntries(cfg, [candidate]);
+    assert.equal(candidate.platformDeleted, true);
+    assert.deepEqual(result.skipped, [candidate.ticketId]);
+    assert.deepEqual(result.errors, []);
+    await reportEntries(cfg, [candidate]);
+    assert.equal(state.posts.length, 1);
+    assert.equal(state.tasks.length, 0);
+  }, { deleted: true });
 });
 
 test('持久化关联在平台改名后仍有效，已删除的关联不重建', async () => {

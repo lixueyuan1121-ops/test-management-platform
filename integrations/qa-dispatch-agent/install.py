@@ -43,7 +43,7 @@ def install(target, apply=False):
             actual = digest(current)
             if actual == hashes['after_sha256']:
                 continue
-            if actual != hashes['before_sha256']:
+            if actual not in [hashes['before_sha256'], *hashes.get('previous_sha256', [])]:
                 raise RuntimeError(f'{name} 有其他修改，请先人工合并；未覆盖文件')
             changes.append(name)
         if not apply or not changes:

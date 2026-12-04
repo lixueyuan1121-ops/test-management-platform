@@ -375,6 +375,11 @@ export async function reportEntries(cfg: PlatformConfig, entries: PlatformEntry[
         let created = false;
         if (taskId === null) {
           const data = await apiFetch(cfg, 'POST', '/api/tasks/ingest', entryToTaskPayload(entry, projectId), token);
+          if (data?.deleted === true && data.created === false && data.task === null) {
+            entry.platformDeleted = true;
+            result.skipped.push(entry.ticketId);
+            continue;
+          }
           taskId = data?.task?.id;
           created = data?.created;
           if (!Number.isSafeInteger(taskId) || (taskId as number) <= 0 || typeof created !== 'boolean') {

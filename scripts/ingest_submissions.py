@@ -63,6 +63,9 @@ def ingest_batch(config, entries, probe_only=False):
             payload['project_id'] = project['id']
             payload['source_group_id'] = '7652669649127481'
             data = request(base, '/api/tasks/ingest', token=token, body=payload)
+            if data.get('deleted') is True:
+                results.append({'ok': True, 'source_message_id': msgid, 'task_id': None, 'created': False, 'deleted': True})
+                continue
             results.append({'ok': True, 'source_message_id': msgid, 'task_id': data['task']['id'], 'created': data['created']})
         except (RuntimeError, KeyError, TypeError) as exc:
             results.append({'ok': False, 'source_message_id': msgid, 'error': str(exc)})

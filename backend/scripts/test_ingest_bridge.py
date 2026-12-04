@@ -28,6 +28,16 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(request.call_args_list[3].kwargs['body']['project_id'], 7)
             self.assertEqual(request.call_args_list[3].kwargs['body']['source_group_id'], '7652669649127481')
 
+    def test_deleted_source_is_a_successful_skip(self):
+        config = dict(baseUrl='http://localhost', username='u', password='test', projectCode='nami_pc')
+        replies = [{'paths': {'/api/tasks/ingest': {'post': {}}}}, {'access_token': 'test-token'},
+                   [{'id': 7, 'code': 'nami_pc'}], {'task': None, 'created': False, 'deleted': True}]
+        with patch.object(bridge, 'request', side_effect=replies):
+            result = bridge.ingest_batch(config, [{'source_message_id': '123'}])
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['results'][0]['deleted'])
+        self.assertIsNone(result['results'][0]['task_id'])
+
     def test_probe_never_writes_task(self):
         config = dict(baseUrl='http://localhost', username='u', password='test', projectCode='nami_pc')
         replies = [{'paths': {'/api/tasks/ingest': {'post': {}}}}, {'access_token': 'test-token'},

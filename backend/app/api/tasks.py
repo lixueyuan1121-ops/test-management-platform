@@ -12,6 +12,8 @@ from app.db.session import get_db
 from app.models import Project, ProjectMember, Task, TaskAssignee, User
 from app.schemas.common import ok
 from app.schemas.task import TaskCreate, TaskLedgerFields, TaskOut, TaskUpdate
+from app.models.task import TaskSourceReceipt
+from app.services.task_replay import claim_task_source
 from app.services.task_dates import filter_task_dates
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -316,10 +318,16 @@ def delete_task(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    t = db.get(Task, tid)
+    t = db.get(Task, tid, with_for_update=True)
     if not t:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="任务不存在")
     assert_project_role(db, user, t.project_id, (ProjectRole.admin, ProjectRole.member))
+    if t.ingest_key:
+        # Covers messages ingested before source receipts were introduced.
+        claim_task_source(db, t.ingest_key)
+    # The source itself can no longer be copied. Release its copy keys so a
+    # new unrelated source can safely reuse a SQLite integer task ID.
+    db.query(TaskSourceReceipt).filter_by(copy_source_id=tid).delete(synchronize_session=False)
     db.delete(t)
     db.commit()
     return ok({"deleted": tid})
@@ -337,9 +345,12 @@ def copy_yesterday(
     yesterday = target_date - timedelta(days=1)
     src = db.query(Task).filter(
         Task.project_id == project_id, Task.assigned_date == yesterday, Task.assigned_to.isnot(None),
-    ).all()
+    ).order_by(Task.id).with_for_update().all()
     created = 0
     for s in src:
+        key = f"copy:{project_id}:{s.id}:{target_date.isoformat()}"
+        if not claim_task_source(db, key, copy_source_id=s.id):
+            continue
         t = Task(
             project_id=s.project_id,
             assigned_by=user.id,
