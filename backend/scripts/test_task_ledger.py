@@ -59,7 +59,7 @@ class LedgerTests(unittest.TestCase):
         self.user_id = 1
         app = FastAPI()
         register_exception_handlers(app)
-        for router in (checklist.router, tasks.router, task_ledger.router, release.router):
+        for router in (checklist.router, tasks.router, task_ledger.router, task_ledger.public_router, release.router):
             app.include_router(router)
         def db_dep():
             try:
@@ -195,6 +195,33 @@ class LedgerTests(unittest.TestCase):
             self.assertFalse(bodies)
             self.assertEqual(self.db.query(TaskDigestPublication).count(), 1)
             self.assertEqual(self.db.query(TaskDigestDeployment).count(), 1)
+
+    def test_public_alias_only_redirects_to_verified_html_for_that_snapshot(self):
+        from app.models.task_digest import TaskDigestDeployment
+        task = self.task()
+        draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='版本说明', content='版本一')
+        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/version1/index.html'
+        with patch('app.services.report_publishing.publish_digest_html', return_value=(direct, 'nami_direct', direct)):
+            first = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
+            path = first['public_short_path']
+            self.assertRegex(path, r'^/s/[A-Za-z0-9_-]{16}$')
+            again = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
+            self.assertEqual(again['public_short_path'], path)
+            history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data']
+            self.assertEqual(history[0]['public_short_path'], path)
+            second_url = direct.replace('version1', 'version2')
+            with patch('app.services.report_publishing.publish_digest_html', return_value=(second_url, 'nami_direct', second_url)):
+                second = self.client.post('/api/task-ledger/digests/publish', json=dict(first, content='版本二')).json()['data']
+        del self.client.app.dependency_overrides[get_current_user]
+        for target, expected in [(path, direct), (second['public_short_path'], second_url)]:
+            response = self.client.get(target, follow_redirects=False)
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response.headers['location'], expected)
+        self.assertIn(self.client.get('/api/task-ledger/digests/shared/' + path.split('/')[-1]).status_code, (401, 403))
+        record = self.db.query(TaskDigestDeployment).order_by(TaskDigestDeployment.publication_id).first()
+        record.hosting = 'nami_pending'
+        self.db.commit()
+        self.assertEqual(self.client.get(path, follow_redirects=False).status_code, 404)
 
     def test_feature_html_upload_and_manual_retry_belong_to_selected_tasks(self):
         from app.services import task_feature_manual as manual

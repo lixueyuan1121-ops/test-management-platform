@@ -78,3 +78,9 @@ assert.equal(digestShareText(digest, 'https://release.zhaomi.cn/'), [
 assert.equal(digestShareText({ title: '历史日报', content: '旧正文' }, '/d/snapshot'), '历史日报\n在线说明 HTML：/d/snapshot')
 
 assert.equal(digestShareText(digest, digest.verified_direct_url).split(digest.verified_direct_url).length, 2)
+
+const publicPath = '/s/Abcd1234efgh5678'
+const copied = digestShareText({ ...digest, public_short_path: publicPath }, 'https://platform.test' + publicPath)
+assert.ok(copied.includes('https://platform.test' + publicPath))
+assert.ok(!copied.includes(digest.verified_direct_url))
+assert.ok(copied.includes(digest.manual_url))

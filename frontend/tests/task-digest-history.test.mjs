@@ -79,3 +79,13 @@ test('unverified links stay hidden, verified public links are available for the 
   view.draft.title = 'New version'
   assert.equal(view.shareUrl.value, '')
 })
+
+test('historical verified uploads use an absolute platform short URL until edited', async () => {
+  const view = dialog('admin')
+  const path = '/s/Abcd1234efgh5678'
+  await view.restore({ ...report, share_link_type: 'direct', share_hosting: 'nami',
+    share_path: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html', public_short_path: path })
+  assert.equal(view.shareUrl.value, 'https://platform.test' + path)
+  view.draft.content += 'new'
+  assert.equal(view.shareUrl.value, '')
+})

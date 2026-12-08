@@ -74,6 +74,16 @@ class ReportPublishingTests(unittest.TestCase):
 
 
 class DigestPublicationTests(unittest.TestCase):
+    def test_explicit_republish_backfills_direct_target_for_legacy_short(self):
+        short = 'https://old.zhaomi.cn/'
+        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/legacy/index.html'
+        with (patch.object(service.nami_deploy, 'verify_public_html') as verify,
+              patch.object(service, 'publish_html', return_value={'url': direct}) as upload):
+            self.assertEqual(service.publish_digest_html('HTML', short), (short, 'nami', direct))
+            self.assertEqual(service.publish_digest_html('HTML', short, direct), (short, 'nami', direct))
+            self.assertEqual([call.args[0] for call in verify.call_args_list], [short, direct, short, direct])
+            upload.assert_called_once_with('HTML', prefer_shortlink=False)
+
     def test_broken_legacy_short_recovers_via_verified_official_upload(self):
         nd = service.nami_deploy
         broken = 'https://old.zhaomi.cn/'

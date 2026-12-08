@@ -52,7 +52,12 @@ def publish_digest_html(html, existing_url, verified_direct=None):
         short_ok = readable(existing_url)
         backup_ok = nami_deploy.is_uploaded_html_url(verified_direct) and readable(verified_direct)
         if short_ok:
-            return existing_url, 'nami', verified_direct if backup_ok else None
+            if not backup_ok:
+                # Older deployments stored only the provider short URL. Backfill
+                # the platform alias target when the author explicitly republishes.
+                candidate = publish_html(html, prefer_shortlink=False)['url']
+                verified_direct = candidate if nami_deploy.is_uploaded_html_url(candidate) and readable(candidate) else None
+            return existing_url, 'nami', verified_direct
         if backup_ok:
             return verified_direct, 'nami_direct', verified_direct
 

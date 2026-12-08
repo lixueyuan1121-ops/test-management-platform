@@ -6,6 +6,7 @@ import re
 
 from app.models.task_digest import TaskDigestPublication, TaskDigestGeneration, TaskDigestDeployment, TaskDigestManual
 
+from fastapi.responses import RedirectResponse
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from app.schemas.task_ledger import DigestGenerate, DigestSave, TaskReleaseCreat
 from app.services.nami_deploy import is_short_url, is_uploaded_html_url
 
 router = APIRouter(prefix="/api/task-ledger", tags=["task-ledger"])
+public_router = APIRouter(tags=["task-ledger"])
 READ_ROLES = (ProjectRole.admin, ProjectRole.member, ProjectRole.guest)
 WRITE_ROLES = (ProjectRole.admin, ProjectRole.member)
 STATUS = {"pending": "待跟进", "testing": "测试中", "ready_online": "测试完成",
@@ -42,6 +44,30 @@ def source_hash(row):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
 
 
+def _public_html_target(deployment):
+    if not deployment or deployment.hosting not in ('nami', 'nami_direct'):
+        return None
+    if is_uploaded_html_url(deployment.verified_direct_url):
+        return deployment.verified_direct_url
+    if deployment.hosting == 'nami_direct' and is_uploaded_html_url(deployment.url):
+        return deployment.url
+    return None
+
+
+@public_router.api_route("/s/{code}", methods=["GET", "HEAD"], include_in_schema=False)
+def public_digest_link(code: str, db: Session = Depends(get_db)):
+    deployment = None
+    if re.fullmatch(r'[A-Za-z0-9_-]{16}', code):
+        deployment = (db.query(TaskDigestDeployment).join(TaskDigestPublication)
+                      .filter(TaskDigestPublication.code == code).one_or_none())
+    target = _public_html_target(deployment)
+    if not target:
+        raise HTTPException(404, detail="日报公开链接不可用")
+    return RedirectResponse(target, status_code=302, headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    })
+
+
 def digest_out(row, db=None):
     author = db.get(User, row.author_id) if db else None
     publication = (db.query(TaskDigestPublication).filter_by(digest_id=row.id, source_sha256=source_hash(row))
@@ -51,12 +77,15 @@ def digest_out(row, db=None):
     short_url = deployment.url if deployment and deployment.hosting == 'nami' and is_short_url(deployment.url) else None
     direct_url = deployment.url if deployment and deployment.hosting == 'nami_direct' and is_uploaded_html_url(deployment.url) else None
     share_url = short_url or direct_url
+    target = _public_html_target(deployment)
     return {"id": row.id, "project_id": row.project_id, "report_date": str(row.report_date),
             "author_id": row.author_id, "author_name": author.name if author else '',
             "title": row.title, "content": row.content, "task_ids": json.loads(row.task_ids),
             "filter_summary": row.filter_summary, "updated_at": row.updated_at,
             "share_path": share_url,
-            "verified_direct_url": deployment.verified_direct_url if deployment and is_uploaded_html_url(deployment.verified_direct_url) else None, "project_html_path": f"/d/{publication.code}" if publication else None,
+            "public_short_path": f"/s/{publication.code}" if target else None,
+            "verified_direct_url": target,
+            "project_html_path": f"/d/{publication.code}" if publication else None,
             "manual_url": manual.short_url if manual else None,
             "manual_status": ("ready" if manual.short_url else "failed" if manual.error else "pending") if manual else "none",
             "manual_error": manual.error if manual else None,
