@@ -17,6 +17,7 @@ function dialog(role = 'member') {
     saveTaskDigest: async data => { calls.push('save'); return data },
     publishTaskDigest: async data => { calls.push('publish'); return data },
     downloadText: () => calls.push('export'),
+    digestShareText: (_draft, url) => url, navigator: { clipboard: { writeText: async text => calls.push(text) } },
   }
   runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink };', ctx)
   return { ...ctx.view, calls }
@@ -80,12 +81,22 @@ test('unverified links stay hidden, verified public links are available for the 
   assert.equal(view.shareUrl.value, '')
 })
 
-test('historical verified uploads use an absolute platform short URL until edited', async () => {
+test('historical verified uploads use their direct URL until edited', async () => {
   const view = dialog('admin')
   const path = '/s/Abcd1234efgh5678'
   await view.restore({ ...report, share_link_type: 'direct', share_hosting: 'nami',
     share_path: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html', public_short_path: path })
-  assert.equal(view.shareUrl.value, 'https://platform.test' + path)
+  assert.equal(view.shareUrl.value, 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html')
   view.draft.content += 'new'
   assert.equal(view.shareUrl.value, '')
+})
+
+test('copy uses the verified official HTML URL even with both kinds of short link', async () => {
+  const view = dialog('admin')
+  const direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html'
+  await view.restore({ ...report, share_link_type: 'short', share_hosting: 'nami', share_path: 'https://report.zhaomi.cn/',
+    public_short_path: '/s/Abcd1234efgh5678', verified_direct_url: direct })
+  assert.equal(view.shareUrl.value, direct)
+  await view.copyLink()
+  assert.ok(view.calls.includes(direct))
 })

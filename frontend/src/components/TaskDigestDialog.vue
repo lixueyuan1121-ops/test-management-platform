@@ -22,10 +22,10 @@
     <div v-if="shareUrl" class="digest-share">
       <span>在线 HTML：</span><el-link :href="shareUrl" target="_blank" rel="noopener noreferrer" type="primary">{{ shareUrl }}</el-link>
       <el-button size="small" :disabled="manualIncomplete || publishing" @click="copyLink">复制链接</el-button>
-      <span class="share-note">{{ draft.public_short_path ? '平台固定短链' : draft.share_link_type === 'direct' ? '官方 HTML 直链' : '公开短链' }}</span>
+      <span class="share-note">{{ officialUrl ? '官方 HTML 直链' : platformUrl ? '平台固定短链' : '公开短链' }}</span>
     </div>
-    <div v-if="shareUrl && draft.verified_direct_url && draft.verified_direct_url !== shareUrl" class="digest-share">
-      <el-link :href="draft.verified_direct_url" target="_blank" rel="noopener noreferrer" type="primary">备用 HTML 直链</el-link>
+    <div v-if="platformUrl && platformUrl !== shareUrl" class="digest-share">
+      <el-link :href="platformUrl" target="_blank" rel="noopener noreferrer" type="primary">平台备用短链</el-link>
     </div>
     <div v-if="shareUrl && draft.manual_url" class="digest-share">
       <span>使用说明和相关案例详见</span>
@@ -40,7 +40,7 @@
       <el-button :disabled="publishing" @click="close">关闭</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('md')">导出 Markdown</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('txt')">导出文本</el-button>
-      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && ((!draft.public_short_path && draft.share_link_type !== 'short') || manualIncomplete) ? '重试生成短链' : '发布 HTML 报告' }}</el-button>
+      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && (!shareUrl || manualIncomplete) ? '重试发布' : '发布 HTML 报告' }}</el-button>
       <el-button v-if="!readOnly" type="primary" :disabled="loading || publishing || !draft.content" :loading="saving" @click="save">保存日报</el-button>
     </template>
     <el-dialog :model-value="!!manualCopy" title="手动复制发布内容" width="min(560px, 92vw)" append-to-body @close="manualCopy = ''">
@@ -81,16 +81,15 @@ const history = ref([]), historyVisible = ref(false), historyLoading = ref(false
 let savedSnapshot = ''
 const snapshot = () => JSON.stringify([draft.title, draft.content, draft.report_date])
 const currentPublication = computed(() => snapshot() === publishedSnapshot.value)
-const shareUrl = computed(() => {
-  if (!currentPublication.value) return ''
-  if (/^\/s\/[A-Za-z0-9_-]{16}$/.test(draft.public_short_path || '')) {
-    return new URL(draft.public_short_path, window.location.origin).href
-  }
-  if (draft.share_link_type === 'short' || (draft.share_link_type === 'direct' && draft.share_hosting === 'nami')) {
-    return draft.share_path || ''
-  }
-  return ''
+const officialUrl = computed(() => {
+  if (!currentPublication.value || draft.share_hosting !== 'nami') return ''
+  const direct = draft.verified_direct_url || (draft.share_link_type === 'direct' && draft.share_path)
+  return /^https:\/\/ns\.chat\.360\.cn\/zhaomi-so\/client-up\/[A-Za-z0-9_-]+\/index\.html$/.test(direct) ? direct : ''
 })
+const platformUrl = computed(() => currentPublication.value && /^\/s\/[A-Za-z0-9_-]{16}$/.test(draft.public_short_path || '')
+  ? new URL(draft.public_short_path, window.location.origin).href : '')
+const shareUrl = computed(() => officialUrl.value || platformUrl.value ||
+  (currentPublication.value && draft.share_link_type === 'short' ? draft.share_path : ''))
 const manualIncomplete = computed(() => ['failed', 'pending'].includes(draft.manual_status))
 const manualCopy = ref('')
 async function copyLink() {
@@ -121,7 +120,7 @@ async function publish() {
     savedAt.value = new Date().toLocaleTimeString()
     if (!result.share_path) ElMessage.warning('日报已保存，公开 HTML 暂不可用')
     else if (manualIncomplete.value) ElMessage.warning('日报已保存，功能手册短链待重试')
-    else ElMessage.success(result.public_short_path ? 'HTML 报告已发布，可复制平台短链' : result.share_link_type === 'direct' ? 'HTML 报告已发布，可复制官方直链' : 'HTML 报告已发布')
+    else ElMessage.success(officialUrl.value ? 'HTML 报告已发布，可复制官方直链' : 'HTML 报告已发布')
   } finally { publishing.value = false }
 }
 async function allowDiscard() {
