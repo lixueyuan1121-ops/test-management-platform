@@ -66,3 +66,10 @@ class TaskDigestManual(Base):
     upload_url: Mapped[str | None] = mapped_column(Text)
     short_url: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(String(500))
+
+
+class TaskDigestReleaseCopy(Base):
+    """Verified item coverage for the immutable release-note publication."""
+    __tablename__ = "task_digest_release_copy"
+    publication_id: Mapped[int] = mapped_column(ForeignKey("task_digest_publication.id", ondelete="CASCADE"), primary_key=True)
+    body: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))

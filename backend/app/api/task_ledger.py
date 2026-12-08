@@ -199,6 +199,45 @@ def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User =
     return ok(digest_out(db.get(TaskDigest, digest_id), db))
 
 
+@router.post("/digests/shared/{code}/release-copy")
+def release_copy(code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from app.models import AiJob
+    from app.models.task_digest import TaskDigestReleaseCopy
+    from app.services import ai_jobs, generators
+    from app.services.task_release_copy import release_items, format_release_copy
+    publication = db.query(TaskDigestPublication).filter_by(code=code).with_for_update().one_or_none()
+    if not publication:
+        raise HTTPException(404, detail='日报不存在')
+    digest = db.get(TaskDigest, publication.digest_id)
+    assert_project_role(db, user, digest.project_id, READ_ROLES)
+    cached = db.get(TaskDigestReleaseCopy, publication.id)
+    if cached:
+        # The original formatter cached one numbered explanation per item.
+        if source_hash(digest) == publication.source_sha256 and not any(
+                line.startswith('   ') for line in cached.body.splitlines()):
+            items = release_items(digest.content)
+            old = re.findall(r'^\d+\. (.+)$', cached.body, re.MULTILINE)
+            if items and len(items) == len(old):
+                explanations = {item['id']: line for item, line in zip(items, old)}
+                cached.body = format_release_copy(digest.title, items, explanations)
+                db.commit()
+        return ok({'body': cached.body})
+    if source_hash(digest) != publication.source_sha256:
+        raise HTTPException(409, detail='日报已更新，请重新打开')
+    if not release_items(digest.content):
+        return ok({'body': ''})
+    pending = db.query(AiJob).filter(AiJob.kind == 'task_release_copy', AiJob.ref_id == publication.id,
+                                     AiJob.status.in_(['pending', 'running'])).first()
+    if pending:
+        return ok({'job_id': pending.id})
+    provider = generators.DEFAULT_PROVIDER
+    if not generators.get_provider(provider).is_available():
+        raise HTTPException(503, detail='发布文案改写服务暂不可用')
+    job = ai_jobs.enqueue(db, 'task_release_copy', provider=provider, project_id=digest.project_id,
+                          user_id=user.id, ref_kind='digest_publication', ref_id=publication.id)
+    return ok({'job_id': job.id})
+
+
 @router.get("/digests/shared/{code}")
 def shared_digest(code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not re.fullmatch(r'[A-Za-z0-9_-]{16}', code):

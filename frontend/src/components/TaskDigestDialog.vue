@@ -22,7 +22,7 @@
     <div v-if="shareUrl" class="digest-share">
       <span>在线 HTML：</span><el-link :href="shareUrl" target="_blank" rel="noopener noreferrer" type="primary">{{ shareUrl }}</el-link>
       <el-button v-if="workShareUrl" size="small" :disabled="publishing" @click="copyShareUrl">复制分享链接</el-button>
-      <el-button size="small" :disabled="manualIncomplete || publishing" @click="copyLink">复制发布内容</el-button>
+      <el-button size="small" :loading="copying" :disabled="manualIncomplete || publishing" @click="copyLink">{{ copying ? '正在整理发布文案' : '复制发布内容' }}</el-button>
       <span class="share-note">{{ workShareUrl ? '纳米 Work 文件分享' : officialUrl ? '官方 HTML 直链' : platformUrl ? '平台固定短链' : '公开短链' }}</span>
     </div>
     <div v-if="workShareUrl && officialUrl" class="digest-share">
@@ -64,7 +64,7 @@
 <script setup>
 import { reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { generateTaskDigest, saveTaskDigest, listTaskDigests, publishTaskDigest } from '@/api/taskLedger'
+import { generateTaskDigest, saveTaskDigest, listTaskDigests, publishTaskDigest, getDigestReleaseCopy } from '@/api/taskLedger'
 import { digestShareText, downloadText } from '@/utils/taskLedger'
 import { renderMarkdown } from '@/utils/markdown'
 import { useAuthStore } from '@/store/auth'
@@ -76,9 +76,10 @@ const readOnly = computed(() => {
   const role = auth.roleIn(props.context.project_id)
   return role !== 'admin' && (role !== 'member' || (!!draft.id && draft.author_id !== auth.user?.id))
 })
-let generationController
+let copyController, generationController
+const copying = ref(false)
 const generationStatus = ref('正在准备总结…')
-onBeforeUnmount(() => generationController?.abort())
+onBeforeUnmount(() => { copyController?.abort(); generationController?.abort() })
 const publishing = ref(false), publishedSnapshot = ref('')
 const loading = ref(false), saving = ref(false), error = ref(''), savedAt = ref(''), tab = ref('edit')
 const history = ref([]), historyVisible = ref(false), historyLoading = ref(false), historyError = ref(false)
@@ -100,8 +101,22 @@ const shareUrl = computed(() => workShareUrl.value || officialUrl.value || platf
 const manualIncomplete = computed(() => ['failed', 'pending'].includes(draft.manual_status))
 const manualCopy = ref('')
 async function copyLink() {
-  if (!shareUrl.value || manualIncomplete.value || publishing.value) return
-  await copyText(digestShareText(draft, shareUrl.value), '版本标题和链接已复制')
+  if (!shareUrl.value || manualIncomplete.value || publishing.value || copying.value) return
+  const url = shareUrl.value, path = draft.project_html_path, original = snapshot()
+  const code = /^\/d\/([A-Za-z0-9_-]+)$/.exec(path || '')?.[1]
+  copying.value = true
+  copyController = new AbortController()
+  try {
+    let body, fallback = false
+    if (code) {
+      try { body = await getDigestReleaseCopy(code, copyController.signal) }
+      catch { fallback = true }
+    }
+    if (copyController.signal.aborted || snapshot() !== original || url !== shareUrl.value ||
+        path !== draft.project_html_path || manualIncomplete.value || publishing.value) return
+    if (fallback) ElMessage.warning('文案改写暂不可用，本次使用日报中已保存的逐项说明')
+    await copyText(digestShareText(draft, url, body), '发布内容已复制')
+  } finally { copying.value = false }
 }
 async function copyShareUrl() {
   if (workShareUrl.value && !publishing.value) await copyText(workShareUrl.value, '分享链接已复制')

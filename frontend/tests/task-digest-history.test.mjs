@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { test } from 'node:test'
+import { digestShareText } from '../src/utils/taskLedger.js'
 
 const source = readFileSync(new URL('../src/components/TaskDigestDialog.vue', import.meta.url), 'utf8')
 const script = source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*\n/gm, '')
-function dialog(role = 'member') {
+function dialog(role = 'member', overrides = {}) {
   const calls = []
   const ctx = {
-    URL, window: { location: { origin: 'https://platform.test' } },
+    URL, AbortController, window: { location: { origin: 'https://platform.test' } },
     reactive: value => value, ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }),
     onMounted() {}, onBeforeUnmount() {}, defineEmits: () => () => {},
     defineProps: () => ({ context: { project_id: 1, task_ids: [], report_date: '2026-11-12' } }),
@@ -19,6 +20,7 @@ function dialog(role = 'member') {
     downloadText: () => calls.push('export'),
     digestShareText: (_draft, url) => url, navigator: { clipboard: { writeText: async text => calls.push(text) } },
   }
+  Object.assign(ctx, overrides)
   runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink, copyShareUrl };', ctx)
   return { ...ctx.view, calls }
 }
@@ -117,4 +119,30 @@ test('Work file share is primary on publish and restore and can be copied while 
   await view.copyShareUrl()
   assert.equal(view.shareUrl.value, '')
   assert.equal(view.calls.length, 2)
+})
+
+test('copy release content uses the rewritten edition and keeps the correct share link', async () => {
+  const url = 'https://p0123456789abcdef0123.work.n.cn'
+  const published = { ...report, share_hosting: 'nami', share_link_type: 'work_share',
+    share_path: url, project_html_path: '/d/Abcd1234efgh5678',
+    content: '## 1.0 版本更新说明\n1. **导出筛选态**\n   仅导出所选月份。' }
+  const view = dialog('guest', { digestShareText, getDigestReleaseCopy: async code => {
+    assert.equal(code, 'Abcd1234efgh5678')
+    return '1. 导出筛选态\n   在账单页选好月份再导出，文件里就只有这个月的账单。'
+  } })
+  await view.restore(published)
+  await view.copyLink()
+  assert.deepEqual(view.calls, [[report.title, '1. 导出筛选态\n   在账单页选好月份再导出，文件里就只有这个月的账单。', '在线说明 HTML：' + url].join('\n')])
+  const fallback = dialog('guest', { digestShareText, getDigestReleaseCopy: async () => { throw Error('offline') } })
+  await fallback.restore(published)
+  await fallback.copyLink()
+  assert.match(fallback.calls[0], /仅导出所选月份/)
+  let resolve
+  const stale = dialog('admin', { digestShareText, getDigestReleaseCopy: () => new Promise(done => { resolve = done }) })
+  await stale.restore(published)
+  const copying = stale.copyLink()
+  stale.draft.content += '修改'
+  resolve('过期文案')
+  await copying
+  assert.deepEqual(stale.calls, [])
 })

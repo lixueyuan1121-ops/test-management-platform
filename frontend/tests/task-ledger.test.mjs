@@ -71,7 +71,7 @@ const digest = {
   verified_direct_url: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
 }
 assert.equal(digestShareText(digest, 'https://release.zhaomi.cn/'), [
-  digest.title, '1. 导出 HTML', '在线说明 HTML：https://release.zhaomi.cn/',
+  digest.title, '1. 导出 HTML', '   说明文字', '在线说明 HTML：https://release.zhaomi.cn/',
   '备用 HTML 直链：https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
   '使用说明和相关案例详见：https://manual.zhaomi.cn/',
 ].join('\n'))

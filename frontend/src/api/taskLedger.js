@@ -14,3 +14,12 @@ export const fillTaskRelease = data => http.post('/task-ledger/releases', data)
 // Expired Nami authentication can require one browser login and a verified retry.
 export const publishTaskDigest = data => http.post('/task-ledger/digests/publish', data, { timeout: 510000 })
 export const getSharedTaskDigest = code => http.get(`/task-ledger/digests/shared/${encodeURIComponent(code)}`, { silent: true })
+
+export async function getDigestReleaseCopy(code, signal) {
+  const url = '/task-ledger/digests/shared/' + encodeURIComponent(code) + '/release-copy'
+  const request = () => http.post(url, null, { silent: true, signal })
+  const result = await request()
+  if (!result.job_id) return result.body
+  await pollAiJob(result.job_id, { signal })
+  return (await request()).body
+}

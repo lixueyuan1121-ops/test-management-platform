@@ -65,18 +65,30 @@ export function downloadText(content, filename, type = 'text/plain;charset=utf-8
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-// Read the editor's saved Markdown so copied titles include the author's edits.
-export function digestShareText(draft, onlineUrl) {
+// Use the author's saved explanations whenever a rewritten edition is unavailable.
+export function digestShareText(draft, onlineUrl, releaseBody) {
   const lines = [draft.title.trim()]
-  let release = false
-  for (const raw of (draft.content || '').split(/\r?\n/)) {
-    const heading = /^##\s+(.+?)\s*$/.exec(raw)
-    if (heading) {
-      release = heading[1].endsWith('版本更新说明')
-      if (release && !draft.title.endsWith(heading[1])) lines.push(heading[1])
-    } else if (release) {
-      const item = /^(\d+[.、])\s*(.+)/.exec(raw)
-      if (item) lines.push(`${item[1]} ${item[2].replace(/\*\*/g, '').trim()}`)
+  if (releaseBody != null) {
+    if (releaseBody) lines.push(releaseBody)
+  } else {
+    let release = false, inItem = false
+    for (const raw of (draft.content || '').split(/\r?\n/)) {
+      const line = raw.trim().replace(/\*\*/g, '')
+      if (/^##\s/.test(raw)) {
+        const heading = line.slice(2).trim()
+        release = heading.endsWith('版本更新说明')
+        inItem = false
+        if (release && !draft.title.endsWith(heading)) lines.push(heading)
+      } else if (release && /^#{3,}\s/.test(raw)) {
+        inItem = false
+        const section = line.replace(/^#+\s*/, '')
+        if (section !== '更新内容') lines.push(section)
+      } else if (release && /^\d+[.、]\s*\S/.test(raw)) {
+        inItem = true
+        lines.push(line)
+      } else if (inItem && line && !/^标签[：:]/.test(line)) {
+        lines.push('   ' + line)
+      }
     }
   }
   lines.push(`在线说明 HTML：${onlineUrl}`)

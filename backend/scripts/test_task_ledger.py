@@ -143,6 +143,81 @@ class LedgerTests(unittest.TestCase):
         del self.client.app.dependency_overrides[get_current_user]
         self.assertIn(self.client.get(url).status_code, (401, 403))
 
+    def test_release_copy_uses_publication_sources_once_and_preserves_each_item(self):
+        from app.services import ai_jobs, task_release_copy as copy
+        from app.models import RequirementAnalysis, AiTask, TestCase as Case
+        title = '账单按月份导出'
+        task = self.task(title=title, target_version='1.0', feature_description='在账单页导出')
+        key = task['id']
+        row = self.db.get(Task, key)
+        row.feature_html_name = '操作.html'
+        row.feature_html = b'<html><head><style>hidden-style</style></head><body>Click Export<img src="unused"/></body></html>'
+        self.db.add(RequirementAnalysis(project_id=1, task_id=key, created_by=1, source_text='导出当前所选月份',
+            source_hash='unit-test', provider='claude'))
+        job = AiTask(project_id=1, task_id=key, user_id=1)
+        self.db.add(job)
+        self.db.flush()
+        self.db.add(Case(project_id=1, task_id=key, ai_task_id=job.id, title='导出步骤', steps='选择月份，再点导出',
+                         expected='文件仅含所选月份', review_status='adopted'))
+        self.db.commit()
+        content = """## 1.0 版本更新说明
+### 更新内容
+1. **账单按月份导出**
+   一次导出一个月。
+### 遗留问题
+2. **导出期间不能关闭窗口**
+## 2.0 测试日报
+1. **试验中功能**
+"""
+        draft = dict(project_id=1, task_ids=[key], report_date=self.today, title='产品 1.0 版本更新说明', content=content)
+        saved = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
+        url = '/api/task-ledger/digests/shared/' + saved['project_html_path'].split('/')[-1] + '/release-copy'
+        self.user_id = 4
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.user_id = 3
+        first = self.client.post(url).json()['data']
+        self.assertEqual(first, self.client.post(url).json()['data'])
+        captured = []
+        def rewrite(items, engine):
+            captured.extend(items)
+            return {1: '在账单页选好月份再导出，文件里就只有这个月的账单。', 2: '请等导出完成再关闭窗口。'}
+        with patch.object(copy, 'rewrite', side_effect=rewrite):
+            ai_jobs.run_job(sessionmaker(bind=self.engine), first['job_id'])
+        self.db.expire_all()
+        result = self.client.post(url).json()['data']
+        self.assertEqual(result['body'].splitlines(), ['1. 账单按月份导出', '   在账单页选好月份再导出，文件里就只有这个月的账单。',
+                                                      '', '遗留问题', '2. 导出期间不能关闭窗口', '   请等导出完成再关闭窗口。'])
+        self.assertEqual([item['title'] for item in captured], [title, '导出期间不能关闭窗口'])
+        ref = captured[0]['reference']
+        self.assertEqual(ref['requirement'], '导出当前所选月份')
+        self.assertEqual(ref['manual'], 'Click Export')
+        self.assertEqual(ref['steps'][0]['actions'], '选择月份，再点导出')
+        self.assertNotIn('reference', captured[1])
+        self.assertEqual(self.db.get(TaskDigest, saved['id']).content, content)
+        self.assertEqual(self.db.query(AiJob).filter_by(kind='task_release_copy').count(), 1)
+
+        from app.models.task_digest import TaskDigestReleaseCopy
+        cached = self.db.query(TaskDigestReleaseCopy).one()
+        cached.body = '1. 在账单页选好月份再导出，文件里就只有这个月的账单。\n遗留问题\n2. 请等导出完成再关闭窗口。'
+        self.db.commit()
+        self.assertEqual(self.client.post(url).json()['data'], result)
+
+    def test_copy_keeps_exact_numbering_titles_and_explanation_lines(self):
+        from app.services.task_release_copy import release_items, format_release_copy
+        items = release_items('## 3.47.0 版本更新说明\n07、**小纳支持查历史会话**\n12. 保留原标题')
+        self.assertEqual(format_release_copy('产品 3.47.0 版本更新说明', items, {2: '第二条的解释', 1: '用法一\n用法二'}),
+                         '07、小纳支持查历史会话\n   用法一\n   用法二\n\n12. 保留原标题\n   第二条的解释')
+
+    def test_release_copy_retries_missing_or_duplicate_items_instead_of_omitting_points(self):
+        from app.services import task_release_copy as copy
+        items = copy.release_items('## 1.0 版本更新说明\n1. 第一项\n2. 第二项')
+        repeated = {'items': [{'id': 1, 'text': '第一项'}, {'id': 1, 'text': '重复'}]}
+        complete = {'items': [{'id': 2, 'text': '第二项说明'}, {'id': 1, 'text': '第一项说明'}]}
+        with patch.object(copy, 'collect', side_effect=[repeated, complete]):
+            self.assertEqual(copy.rewrite(items, None), {1: '第一项说明', 2: '第二项说明'})
+        with patch.object(copy, 'collect', return_value=repeated), self.assertRaises(ValueError):
+            copy.rewrite(items, None)
+
     def test_unavailable_short_link_keeps_private_html_and_recovers_without_upload(self):
         from app.services import nami_deploy as nd
         from app.models.task_digest import TaskDigestDeployment
