@@ -17,6 +17,7 @@ from app.models import Project, ReleaseRecord, Task, TaskDigest, User
 from app.schemas.common import ok
 from app.schemas.task_ledger import DigestGenerate, DigestSave, TaskReleaseCreate
 from app.services.nami_deploy import is_short_url, is_uploaded_html_url
+from app.services.nami_file_share import is_work_share_url
 
 router = APIRouter(prefix="/api/task-ledger", tags=["task-ledger"])
 public_router = APIRouter(tags=["task-ledger"])
@@ -76,7 +77,8 @@ def digest_out(row, db=None):
     manual = db.get(TaskDigestManual, publication.id) if publication else None
     short_url = deployment.url if deployment and deployment.hosting == 'nami' and is_short_url(deployment.url) else None
     direct_url = deployment.url if deployment and deployment.hosting == 'nami_direct' and is_uploaded_html_url(deployment.url) else None
-    share_url = short_url or direct_url
+    work_share = deployment.url if deployment and deployment.hosting == 'nami' and is_work_share_url(deployment.url) else None
+    share_url = work_share or short_url or direct_url
     target = _public_html_target(deployment)
     return {"id": row.id, "project_id": row.project_id, "report_date": str(row.report_date),
             "author_id": row.author_id, "author_name": author.name if author else '',
@@ -90,7 +92,7 @@ def digest_out(row, db=None):
             "manual_status": ("ready" if manual.short_url else "failed" if manual.error else "pending") if manual else "none",
             "manual_error": manual.error if manual else None,
             "share_hosting": "nami" if share_url else None,
-            "share_link_type": "short" if short_url else "direct" if direct_url else "pending" if publication else "none"}
+            "share_link_type": "work_share" if work_share else "short" if short_url else "direct" if direct_url else "pending" if publication else "none"}
 
 
 @router.post("/digests/generate")
@@ -187,9 +189,9 @@ def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User =
         if deployed is None:
             db.add(TaskDigestDeployment(publication_id=publication_id, url=url, hosting=hosting, verified_direct_url=verified_direct))
         elif (deployed.url, deployed.hosting, deployed.verified_direct_url) == previous or (
-            hosting == 'nami' and not (deployed.hosting == 'nami' and is_short_url(deployed.url))
+            hosting == 'nami' and is_work_share_url(url) and not (deployed.hosting == 'nami' and is_work_share_url(deployed.url))
         ) or (hosting == 'nami_direct' and (deployed.hosting == 'nami_pending' or
-                                          (deployed.hosting == 'nami' and not is_short_url(deployed.url)))):
+                                          (deployed.hosting == 'nami' and is_uploaded_html_url(deployed.url)))):
             deployed.url, deployed.hosting, deployed.verified_direct_url = url, hosting, verified_direct
         db.commit()
     if manual_job:

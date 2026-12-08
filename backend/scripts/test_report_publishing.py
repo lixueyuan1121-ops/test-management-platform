@@ -74,35 +74,99 @@ class ReportPublishingTests(unittest.TestCase):
 
 
 class DigestPublicationTests(unittest.TestCase):
-    def test_explicit_republish_backfills_direct_target_for_legacy_short(self):
-        short = 'https://old.zhaomi.cn/'
-        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/legacy/index.html'
-        with (patch.object(service.nami_deploy, 'verify_public_html') as verify,
-              patch.object(service, 'publish_html', return_value={'url': direct}) as upload):
-            self.assertEqual(service.publish_digest_html('HTML', short), (short, 'nami', direct))
-            self.assertEqual(service.publish_digest_html('HTML', short, direct), (short, 'nami', direct))
-            self.assertEqual([call.args[0] for call in verify.call_args_list], [short, direct, short, direct])
+    direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/report/index.html'
+    share = 'https://p0123456789abcdef0123.work.n.cn'
+
+    def test_existing_verified_upload_uses_file_share_api_without_reupload(self):
+        nd = service.nami_deploy
+        with (patch.object(nd, 'verify_public_html'), patch.object(service, 'publish_html') as upload,
+              patch('app.services.nami_file_share.create_share', return_value=self.share) as create,
+              patch('app.services.nami_file_share.verify_share') as verify):
+            result = service.publish_digest_html('HTML', 'https://old.zhaomi.cn/', self.direct)
+            self.assertEqual(result, (self.share, 'nami', self.direct))
+            again = service.publish_digest_html('HTML', self.share, self.direct)
+            self.assertEqual(again, result)
+            create.assert_called_once_with(self.direct)
+            self.assertEqual(verify.call_count, 2)
+            upload.assert_not_called()
+
+    def test_unavailable_share_keeps_verified_direct_without_claiming_shortlink_success(self):
+        with (patch.object(service.nami_deploy, 'verify_public_html'),
+              patch('app.services.nami_file_share.create_share', side_effect=service.nami_deploy.NamiDeployError('denied'))):
+            self.assertEqual(service.publish_digest_html('HTML', self.direct), (self.direct, 'nami_direct', self.direct))
+
+    def test_legacy_short_only_backfills_upload_and_uses_new_share(self):
+        with (patch.object(service, 'publish_html', return_value={'url': self.direct}) as upload,
+              patch.object(service.nami_deploy, 'verify_public_html'),
+              patch.object(service.nami_file_share, 'create_share', return_value=self.share),
+              patch.object(service.nami_file_share, 'verify_share')):
+            self.assertEqual(service.publish_digest_html('HTML', 'https://old.zhaomi.cn/'), (self.share, 'nami', self.direct))
             upload.assert_called_once_with('HTML', prefer_shortlink=False)
 
-    def test_broken_legacy_short_recovers_via_verified_official_upload(self):
-        nd = service.nami_deploy
-        broken = 'https://old.zhaomi.cn/'
-        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/report/index.html'
-        html = '<html><body>本次日报</body></html>'
-        from requests import Response
+    def test_legacy_short_still_available_if_upload_unavailable(self):
+        legacy = 'https://old.zhaomi.cn/'
+        with (patch.object(service, 'publish_html', return_value={'url': None}),
+              patch.object(service.nami_deploy, 'verify_public_html') as check):
+            self.assertEqual(service.publish_digest_html('HTML', legacy), (legacy, 'nami', None))
+            self.assertEqual(check.call_args.args[0], legacy)
 
-        def get(url, **kwargs):
-            response = Response()
-            response.status_code = 403 if url == broken else 200
-            response.headers['Content-Type'] = 'application/json' if url == broken else 'text/html'
-            response._content = b'{}' if url == broken else html.encode()
-            response._content_consumed = True
-            return response
+    def test_missing_upload_replaced_and_verified_before_sharing(self):
+        fresh = self.direct.replace('/report/', '/new/')
+        with (patch.object(service, 'publish_html', return_value={'url': fresh}) as upload,
+              patch.object(service.nami_deploy, 'verify_public_html', side_effect=[service.nami_deploy.NamiMissingReport(), None]),
+              patch.object(service.nami_file_share, 'create_share', return_value=self.share) as create,
+              patch.object(service.nami_file_share, 'verify_share')):
+            self.assertEqual(service.publish_digest_html('HTML', self.direct), (self.share, 'nami', fresh))
+            upload.assert_called_once()
+            create.assert_called_once_with(fresh)
 
-        with (patch.object(nd.settings, 'NAMI_DEPLOY_ENABLED', True),
-              patch.object(nd, 'is_configured', return_value=True),
-              patch.object(nd, 'deploy_html', return_value=direct) as upload,
-              patch.object(nd, 'shorten_uploaded_url', return_value=broken),
-              patch.object(nd.requests, 'get', side_effect=get)):
-            self.assertEqual(service.publish_digest_html(html, broken), (direct, 'nami_direct', direct))
-            upload.assert_called_once_with(html, prefer_shortlink=False)
+
+class NamiFileShareTests(unittest.TestCase):
+    direct = DigestPublicationTests.direct
+    share = DigestPublicationTests.share
+    share_id = 'p0123456789abcdef0123'
+
+    def test_authenticated_generation_and_anonymous_preview_check(self):
+        from unittest.mock import MagicMock
+        fs = service.nami_file_share
+        row = dict(id=1, type='s3', share_id=self.share_id, share_url=self.direct, status=1, is_expired=False)
+        info = dict(type='s3', url=self.direct, file_type='html', file_name='index.html', expired_time=0)
+        gen_response, info_response, landing = MagicMock(), MagicMock(), MagicMock()
+        gen_response.status_code = info_response.status_code = landing.status_code = 200
+        gen_response.json.return_value = {'code': 0, 'data': {'result_list': [row]}}
+        info_response.json.return_value = {'code': 0, 'data': info}
+        landing.headers = {'Content-Type': 'text/html; charset=UTF-8'}
+        with (patch.object(fs.nd, '_read_cookie', return_value='unit-test'),
+              patch.object(fs.requests, 'post', side_effect=[gen_response, info_response]) as post,
+              patch.object(fs.requests, 'get') as get):
+            get.return_value.__enter__.return_value = landing
+            self.assertEqual(fs.create_share(self.direct), self.share)
+            fs.verify_share(self.share, self.direct)
+            create, lookup = post.call_args_list
+            self.assertTrue(create.args[0].endswith('/api/yp/share/gen'))
+            self.assertEqual(create.kwargs['headers']['Cookie'], 'unit-test')
+            self.assertEqual(create.kwargs['json']['share_list'], [dict(id=1, type='s3', conversation_id='', msg_id='',
+                nid='index.html', url=self.direct, file_type='html', expire_seconds=0, file_name='index.html', preview=0)])
+            self.assertTrue(lookup.args[0].endswith('/api/yp/share/info'))
+            self.assertEqual(lookup.kwargs['json']['share_id'], self.share_id)
+            self.assertNotIn('Cookie', lookup.kwargs['headers'])
+            self.assertFalse(create.kwargs['allow_redirects'])
+            self.assertFalse(get.call_args.kwargs['allow_redirects'])
+
+    def test_invalid_disabled_or_expired_ids_are_never_advertised(self):
+        fs = service.nami_file_share
+        for override in [dict(share_id='evil.example/'), dict(status=2), dict(is_expired=True), dict(expired_time=123)]:
+            row = dict(id=1, type='s3', share_id=self.share_id, status=1)
+            with (self.subTest(override=override),
+                  patch.object(fs, '_post', return_value={'result_list': [row | override]}),
+                  self.assertRaises(fs.nd.NamiDeployError)):
+                fs.create_share(self.direct)
+
+    def test_anonymous_info_for_another_file_is_rejected(self):
+        fs = service.nami_file_share
+        info = dict(type='s3', url=self.direct.replace('/report/', '/another/'), file_type='html',
+                    file_name='index.html', expired_time=0)
+        with (patch.object(fs, '_post', return_value=info), patch.object(fs.requests, 'get') as get,
+              self.assertRaises(fs.nd.NamiDeployError)):
+            fs.verify_share(self.share, self.direct)
+        get.assert_not_called()

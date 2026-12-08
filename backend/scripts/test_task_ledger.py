@@ -144,32 +144,17 @@ class LedgerTests(unittest.TestCase):
         self.assertIn(self.client.get(url).status_code, (401, 403))
 
     def test_unavailable_short_link_keeps_private_html_and_recovers_without_upload(self):
-        from requests import Response
+        from app.services import nami_deploy as nd
         from app.models.task_digest import TaskDigestDeployment
 
         task = self.task()
         draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='日报', content='项目正文')
-        url = 'https://report.zhaomi.cn/'
+        url = 'https://p0123456789abcdef0123.work.n.cn'
         direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html'
-        bodies = [(403, b'{"error":{"code":300114}}'), (200, b'<html>wrong report</html>')]
-
-        def get_page(target, **kwargs):
-            self.assertIn(target, (url, direct))
-            self.assertFalse(kwargs['allow_redirects'])
-            page = Response()
-            page.status_code, page._content = bodies.pop(0)
-            page._content_consumed = True
-            page.headers['Content-Type'] = 'application/json' if page.status_code == 403 else 'text/html'
-            return page
-
-        def publish(html, *, prefer_shortlink, existing_url=None):
-            if prefer_shortlink:
-                self.assertEqual(existing_url, direct)
-            return {'url': url if prefer_shortlink else direct, 'hosting': 'nami'}
-
-        with patch('requests.get', side_effect=get_page), patch(
-            'app.services.report_publishing.publish_html', side_effect=publish
-        ) as upload:
+        with (patch('app.services.report_publishing.publish_html', return_value={'url': direct}) as upload,
+              patch.object(nd, 'verify_public_html', side_effect=[nd.NamiDeployError('unavailable'), None, None, None, None]),
+              patch('app.services.nami_file_share.create_share', side_effect=[nd.NamiDeployError('unavailable'), url]) as create,
+              patch('app.services.nami_file_share.verify_share', side_effect=[None, None, nd.NamiDeployError('disabled')])):
             result = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
             self.assertIsNone(result['share_path'])
             code = result['project_html_path'].split('/')[-1]
@@ -178,21 +163,19 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(self.db.query(TaskDigestDeployment).one().url, direct)
             history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data'][0]
             self.assertIsNone(history['share_path'])
-            bodies.extend([(403, b'{}'), (200, html.encode()), (200, html.encode()), (200, html.encode()),
-                           (200, html.encode()), (200, html.encode()), (403, b'{}'), (200, html.encode())])
             verified = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
             self.assertEqual((verified['share_path'], verified['share_link_type']), (direct, 'direct'))
             history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data'][0]
             self.assertEqual(history['share_path'], direct)
             upgraded = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
-            self.assertEqual((upgraded['share_path'], upgraded['share_link_type']), (url, 'short'))
+            self.assertEqual((upgraded['share_path'], upgraded['share_link_type']), (url, 'work_share'))
             self.assertEqual(self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']['share_path'], url)
             self.assertEqual(upgraded['verified_direct_url'], direct)
             # Once accepted, a short link can become unavailable later. No second upload.
             expired = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
             self.assertEqual((expired['share_path'], expired['share_link_type']), (direct, 'direct'))
-            self.assertEqual([c.kwargs['prefer_shortlink'] for c in upload.call_args_list], [False, True, True, True])
-            self.assertFalse(bodies)
+            upload.assert_called_once()
+            self.assertEqual(create.call_count, 2)
             self.assertEqual(self.db.query(TaskDigestPublication).count(), 1)
             self.assertEqual(self.db.query(TaskDigestDeployment).count(), 1)
 

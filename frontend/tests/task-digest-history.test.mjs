@@ -19,7 +19,7 @@ function dialog(role = 'member') {
     downloadText: () => calls.push('export'),
     digestShareText: (_draft, url) => url, navigator: { clipboard: { writeText: async text => calls.push(text) } },
   }
-  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink };', ctx)
+  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink, copyShareUrl };', ctx)
   return { ...ctx.view, calls }
 }
 const report = { id: 10, project_id: 1, author_id: 1, author_name: '同事', task_ids: [],
@@ -99,4 +99,22 @@ test('copy uses the verified official HTML URL even with both kinds of short lin
   assert.equal(view.shareUrl.value, direct)
   await view.copyLink()
   assert.ok(view.calls.includes(direct))
+})
+
+test('Work file share is primary on publish and restore and can be copied while a manual is pending', async () => {
+  const view = dialog('admin')
+  const share = 'https://p0123456789abcdef0123.work.n.cn'
+  const row = { ...report, share_hosting: 'nami', share_link_type: 'work_share', share_path: share,
+    verified_direct_url: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
+    public_short_path: '/s/Abcd1234efgh5678', manual_status: 'pending' }
+  await view.restore(row)
+  await view.publish()
+  assert.equal(view.shareUrl.value, share)
+  await view.copyShareUrl()
+  await view.copyLink()
+  assert.deepEqual(view.calls, ['publish', share])
+  view.draft.content += 'edited'
+  await view.copyShareUrl()
+  assert.equal(view.shareUrl.value, '')
+  assert.equal(view.calls.length, 2)
 })

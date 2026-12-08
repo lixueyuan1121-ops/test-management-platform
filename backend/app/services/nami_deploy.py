@@ -42,6 +42,10 @@ class NamiDeployError(Exception):
     """部署/取短链失败(缺凭据、cookie 过期、网关错误等)。调用方应回落自托管短链。"""
 
 
+class NamiMissingReport(NamiDeployError):
+    """A stored URL is gone or serves different bytes than the saved snapshot."""
+
+
 class NamiAuthError(NamiDeployError):
     """Provider explicitly rejected authentication; other failures must not relogin."""
 
@@ -296,7 +300,8 @@ def verify_public_html(url: str, expected_hash: str, max_bytes: int) -> None:
                 if response.status_code != 200:
                     trace = response.headers.get("x-trace-id", "")
                     trace = trace if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", trace) else "-"
-                    raise NamiDeployError(f"分享服务返回 HTTP {response.status_code} (trace={trace})")
+                    error = NamiMissingReport if response.status_code in (404, 410) else NamiDeployError
+                    raise error(f"分享服务返回 HTTP {response.status_code} (trace={trace})")
                 mime = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
                 if mime not in ("text/html", "application/xhtml+xml"):
                     raise NamiDeployError("分享链接返回的文件类型不是 HTML")
@@ -306,10 +311,10 @@ def verify_public_html(url: str, expected_hash: str, max_bytes: int) -> None:
                 for chunk in response.iter_content(65536):
                     size += len(chunk)
                     if size > max_bytes:
-                        raise NamiDeployError("分享页面超过预期大小")
+                        raise NamiMissingReport("分享页面超过预期大小")
                     digest.update(chunk)
                 if digest.hexdigest() != expected_hash:
-                    raise NamiDeployError("分享页面与本次发布的 HTML 不一致")
+                    raise NamiMissingReport("分享页面与本次发布的 HTML 不一致")
                 return
         raise NamiDeployError("分享链接跳转次数过多")
     except (requests.RequestException, ValueError) as exc:
