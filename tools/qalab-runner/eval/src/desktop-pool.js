@@ -16,8 +16,17 @@
 const { connectDesktopCDP } = require('./cdp-connect');
 const { spawn, execFileSync } = require('child_process');
 const http = require('http');
+const path = require('path');
 const { attachNamiTrace } = require('./nami-trace');
 const workFrame = require('./work-frame');
+
+// Accept both NAMICLAW_EXE forms: the bundle itself or its main executable.
+function macAppBundle(executable) {
+  if (process.platform !== 'darwin' || !executable) return null;
+  const location = path.resolve(executable);
+  const match = location.match(/^(.*\.app)(?:\/Contents\/MacOS\/[^/]+)?$/i);
+  return match ? match[1] : null;
+}
 
 class DesktopPool {
   constructor(desktopConfig, platformConfig, logger) {
@@ -95,7 +104,14 @@ class DesktopPool {
         execFileSync('taskkill', ['/IM', this.processName, '/F', '/T'], { stdio: 'ignore' });
       } else {
         if (!this.executablePath) return; // 无路径可匹配，跳过（mac/Linux 不用 processName）
-        execFileSync('pkill', ['-9', '-f', this.executablePath], { stdio: 'ignore' });
+        const bundle = macAppBundle(this.executablePath);
+        let executable = this.executablePath;
+        if (bundle === path.resolve(executable)) {
+          const name = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', path.join(bundle, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
+          if (!name || path.basename(name) !== name) return;
+          executable = path.join(bundle, 'Contents/MacOS', name);
+        }
+        execFileSync('pkill', ['-9', '-f', executable], { stdio: 'ignore' });
       }
       this._log(`   已关闭现有客户端进程（${isWin ? this.processName : this.executablePath}）`);
     } catch (_) {
@@ -111,10 +127,16 @@ class DesktopPool {
     const args = [`--remote-debugging-port=${this.cdpPort}`];
     if (this.userDataDir) args.push(`--user-data-dir=${this.userDataDir}`);
     args.push(...this.extraArgs);
-    const child = spawn(this.executablePath, args, { detached: true, stdio: 'ignore' });
-    child.unref();
+    const bundle = macAppBundle(this.executablePath);
+    if (bundle) {
+      // LaunchServices makes the application the subject of macOS privacy checks.
+      execFileSync('/usr/bin/open', ['-a', bundle, '--args', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    } else {
+      const child = spawn(this.executablePath, args, { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
     this._launched = true;
-    this._log(`   已启动客户端：${this.executablePath} ${args.join(' ')}`);
+    this._log(`   已启动客户端：${bundle ? `/usr/bin/open -a "${bundle}" --args` : this.executablePath} ${args.join(' ')}`);
   }
 
   async init() {
@@ -125,7 +147,7 @@ class DesktopPool {
     } else if (this.attachOnly) {
       throw new Error(
         `--attach 模式：调试端口 ${this.cdpUrl} 未就绪。请先带端口启动客户端：\n` +
-        `   "${this.executablePath || '<namiwork.exe>'}" --remote-debugging-port=${this.cdpPort}\n` +
+        `   ${macAppBundle(this.executablePath) ? `/usr/bin/open -a "${macAppBundle(this.executablePath)}" --args` : `"${this.executablePath || '<namiwork.exe>'}"`} --remote-debugging-port=${this.cdpPort}\n` +
         `   （或去掉 --attach，让程序自动关闭并带端口重启客户端）`
       );
     } else {
