@@ -150,10 +150,11 @@ class LedgerTests(unittest.TestCase):
         task = self.task()
         draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='日报', content='项目正文')
         url = 'https://report.zhaomi.cn/'
+        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html'
         bodies = [(403, b'{"error":{"code":300114}}'), (200, b'<html>wrong report</html>')]
 
         def get_page(target, **kwargs):
-            self.assertEqual(target, url)
+            self.assertIn(target, (url, direct))
             self.assertFalse(kwargs['allow_redirects'])
             page = Response()
             page.status_code, page._content = bodies.pop(0)
@@ -161,71 +162,39 @@ class LedgerTests(unittest.TestCase):
             page.headers['Content-Type'] = 'application/json' if page.status_code == 403 else 'text/html'
             return page
 
-        with patch('requests.get', side_effect=get_page) as fetch, patch(
-            'app.services.report_publishing.publish_html', return_value={'url': url, 'hosting': 'nami'}
+        def publish(html, *, prefer_shortlink, existing_url=None):
+            if prefer_shortlink:
+                self.assertEqual(existing_url, direct)
+            return {'url': url if prefer_shortlink else direct, 'hosting': 'nami'}
+
+        with patch('requests.get', side_effect=get_page), patch(
+            'app.services.report_publishing.publish_html', side_effect=publish
         ) as upload:
             result = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
             self.assertIsNone(result['share_path'])
             code = result['project_html_path'].split('/')[-1]
             html = self.client.get('/api/task-ledger/digests/shared/' + code).json()['data']['html']
             self.assertIn('项目正文', html)
+            self.assertEqual(self.db.query(TaskDigestDeployment).one().url, direct)
             history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data'][0]
             self.assertIsNone(history['share_path'])
-            self.assertEqual(self.db.query(TaskDigestDeployment).one().url, url)
-            self.assertIsNone(self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']['share_path'])
-            bodies.extend([(200, html.encode()), (403, b'{}')])
+            bodies.extend([(403, b'{}'), (200, html.encode()), (200, html.encode()), (200, html.encode()),
+                           (200, html.encode()), (200, html.encode()), (403, b'{}'), (200, html.encode())])
+            verified = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
+            self.assertEqual((verified['share_path'], verified['share_link_type']), (direct, 'direct'))
+            history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data'][0]
+            self.assertEqual(history['share_path'], direct)
+            upgraded = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
+            self.assertEqual((upgraded['share_path'], upgraded['share_link_type']), (url, 'short'))
             self.assertEqual(self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']['share_path'], url)
-            self.assertIsNone(self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']['share_path'])
-            self.assertEqual(fetch.call_count, 4)
-            upload.assert_called_once()
-
-    def test_online_publication_reuses_evaluation_service_and_existing_url(self):
-        task = self.task()
-        draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='在线日报', content='总结正文')
-        with patch.object(task_ledger, 'verify_short_html'), patch('app.services.report_publishing.publish_html', return_value={'url':'https://report.zhaomi.cn/','hosting':'nami'}) as publish:
-            first = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
-            second = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
-            self.assertEqual(first['share_path'], 'https://report.zhaomi.cn/')
-            self.assertEqual(second['share_hosting'], 'nami')
-            self.assertEqual(second['share_link_type'], 'short')
-            publish.assert_called_once()
-            self.assertIn('总结正文', publish.call_args.args[0])
-            self.assertIsNone(publish.call_args.kwargs.get('fallback_url'))
-            self.assertEqual(len(publish.call_args.args), 1)
-            self.assertTrue(publish.call_args.kwargs['prefer_shortlink'])
-
-    def test_cached_long_link_is_retried_then_short_link_is_reused(self):
-        from app.models.task_digest import TaskDigestPublication, TaskDigestDeployment
-        task = self.task()
-        draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='已有长链的日报', content='完整日报内容')
-        long_url = 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html'
-        short_url = 'https://report.zhaomi.cn/'
-        with patch.object(task_ledger, 'verify_short_html'), patch('app.services.report_publishing.publish_html', side_effect=[
-            {'url': long_url, 'hosting': 'nami'},
-            {'url': long_url, 'hosting': 'nami'},
-            {'url': short_url, 'hosting': 'nami'},
-        ]) as publish:
-            first = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
-            self.assertEqual(first['share_link_type'], 'pending')
-            self.assertIsNone(first['share_path'])
-            history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data']
-            self.assertIsNone(history[0]['share_path'])
-            self.assertEqual(history[0]['share_link_type'], 'pending')
-            self.assertIsNone(publish.call_args.kwargs['existing_url'])
-            failed_retry = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
-            self.assertEqual(failed_retry['id'], first['id'])
-            self.assertIsNone(failed_retry['share_path'])
-            self.assertEqual(publish.call_args.kwargs['existing_url'], long_url)
-            success = self.client.post('/api/task-ledger/digests/publish', json=first).json()['data']
-            self.assertEqual(success['share_path'], short_url)
-            self.assertEqual(success['share_link_type'], 'short')
-            self.assertEqual(success['content'], draft['content'])
-            repeat = self.client.post('/api/task-ledger/digests/publish', json=success).json()['data']
-            self.assertEqual(repeat['share_path'], short_url)
-            self.assertEqual(publish.call_count, 3)
+            self.assertEqual(upgraded['verified_direct_url'], direct)
+            # Once accepted, a short link can become unavailable later. No second upload.
+            expired = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
+            self.assertEqual((expired['share_path'], expired['share_link_type']), (direct, 'direct'))
+            self.assertEqual([c.kwargs['prefer_shortlink'] for c in upload.call_args_list], [False, True, True, True])
+            self.assertFalse(bodies)
             self.assertEqual(self.db.query(TaskDigestPublication).count(), 1)
             self.assertEqual(self.db.query(TaskDigestDeployment).count(), 1)
-            self.assertEqual(self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data'][0]['share_link_type'], 'short')
 
     def test_feature_html_upload_and_manual_retry_belong_to_selected_tasks(self):
         from app.services import task_feature_manual as manual
@@ -289,12 +258,12 @@ class LedgerTests(unittest.TestCase):
     def test_changed_digest_does_not_shorten_the_previous_content_url(self):
         task = self.task()
         draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='日报', content='第一版')
-        with patch('app.services.report_publishing.publish_html', return_value={'url': 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html', 'hosting': 'nami'}) as publish:
+        with patch('app.services.report_publishing.publish_digest_html', return_value=('https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html', 'nami_direct', 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html')) as publish:
             first = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
             first['content'] = '修改后的第二版'
             self.client.post('/api/task-ledger/digests/publish', json=first)
             self.assertEqual(publish.call_count, 2)
-            self.assertIsNone(publish.call_args.kwargs['existing_url'])
+            self.assertIsNone(publish.call_args.args[1])
 
     def test_generation_keeps_input_snapshot_and_is_private_to_author(self):
         from app.services import ai_jobs
@@ -619,6 +588,18 @@ class LedgerTests(unittest.TestCase):
         result=self.client.post('/api/task-ledger/releases',json={'project_id':1,'task_ids':[task['id']],'version':'3.27.0','release_date':self.today,'sub_product':'平台自定义产品','content':'上线'})
         self.assertEqual(result.status_code,200,result.text)
         self.assertEqual(result.json()['data']['release']['sub_product'],'平台自定义产品')
+
+    def test_legacy_digest_deployment_gains_nullable_backup_once(self):
+        old = create_engine('sqlite://')
+        with old.begin() as conn:
+            conn.execute(text('CREATE TABLE task_digest_deployment (publication_id INTEGER, url TEXT, hosting TEXT)'))
+            conn.execute(text("INSERT INTO task_digest_deployment VALUES (1, 'old', 'nami')"))
+        with patch.object(migrate, 'engine', old):
+            migrate.ensure_digest_direct_url()
+            migrate.ensure_digest_direct_url()
+        with old.connect() as conn:
+            self.assertEqual(conn.execute(text('SELECT url, verified_direct_url FROM task_digest_deployment')).one(), ('old', None))
+        old.dispose()
 
     def test_legacy_migration_is_additive_and_repeatable(self):
         old_engine = create_engine('sqlite://')

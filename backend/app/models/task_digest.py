@@ -53,6 +53,7 @@ class TaskDigestDeployment(Base):
     publication_id: Mapped[int] = mapped_column(ForeignKey("task_digest_publication.id", ondelete="CASCADE"), primary_key=True)
     url: Mapped[str] = mapped_column(Text)
     hosting: Mapped[str] = mapped_column(String(24))
+    verified_direct_url: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

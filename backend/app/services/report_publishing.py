@@ -1,4 +1,5 @@
 """Shared online HTML publication for evaluation reports and task digests."""
+import hashlib
 import logging
 from app.core.config import settings
 from app.services import nami_deploy
@@ -31,3 +32,52 @@ def publish_html(html, fallback_url=None, *, prefer_shortlink=None, existing_url
     if existing_url:
         return {'url': existing_url, 'hosting': 'nami'}
     return {'url': fallback_url, 'hosting': 'platform'}
+
+
+def publish_digest_html(html, existing_url, verified_direct=None):
+    """Prefer a readable short URL, keeping the uploaded index as the retry checkpoint."""
+    body = html.encode('utf-8')
+    checksum = hashlib.sha256(body).hexdigest()
+
+    def readable(url):
+        try:
+            nami_deploy.verify_public_html(url, checksum, len(body))
+            return True
+        except nami_deploy.NamiDeployError as exc:
+            log.warning('日报公开 HTML 校验失败：%s', exc)
+            return False
+
+    legacy_short = nami_deploy.is_short_url(existing_url)
+    if legacy_short:
+        short_ok = readable(existing_url)
+        backup_ok = nami_deploy.is_uploaded_html_url(verified_direct) and readable(verified_direct)
+        if short_ok:
+            return existing_url, 'nami', verified_direct if backup_ok else None
+        if backup_ok:
+            return verified_direct, 'nami_direct', verified_direct
+
+    def resolve(direct):
+        short = publish_html(html, prefer_shortlink=True, existing_url=direct)['url']
+        short_ok = nami_deploy.is_short_url(short) and readable(short)
+        direct_ok = readable(direct)
+        if short_ok:
+            return short, 'nami', direct if direct_ok else None
+        if direct_ok:
+            return direct, 'nami_direct', direct
+        return direct, 'nami_pending', None
+
+    if nami_deploy.is_uploaded_html_url(existing_url):
+        result = resolve(existing_url)
+        if result[1] != 'nami_pending':
+            return result
+
+    direct = publish_html(html, prefer_shortlink=False)['url']
+    if nami_deploy.is_uploaded_html_url(direct):
+        # An old, rejected short URL may no longer identify its original upload.
+        # Recover that snapshot's durable public URL on this explicit publish.
+        if legacy_short:
+            if readable(direct):
+                return direct, 'nami_direct', direct
+            return direct, 'nami_pending', None
+        return resolve(direct)
+    return existing_url, 'nami_pending', None

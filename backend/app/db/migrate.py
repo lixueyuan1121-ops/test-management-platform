@@ -93,6 +93,13 @@ def ensure_perf_indexes() -> None:
     _ensure_index("test_case", "idx_testcase_reviewed", "reviewed_at")
 
 
+def ensure_digest_direct_url() -> None:
+    columns = _columns("task_digest_deployment")
+    if columns and "verified_direct_url" not in columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE task_digest_deployment ADD COLUMN verified_direct_url TEXT NULL"))
+
+
 def ensure_task_columns() -> None:
     """task 表补列 requirement_url / developer（如缺失）。"""
     cols = _columns("task")

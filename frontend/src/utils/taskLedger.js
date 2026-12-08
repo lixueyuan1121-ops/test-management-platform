@@ -80,6 +80,7 @@ export function digestShareText(draft, onlineUrl) {
     }
   }
   lines.push(`在线说明 HTML：${onlineUrl}`)
+  if (draft.verified_direct_url && draft.verified_direct_url !== onlineUrl) lines.push(`备用 HTML 直链：${draft.verified_direct_url}`)
   if (draft.manual_url) lines.push(`使用说明和相关案例详见：${draft.manual_url}`)
   return lines.join('\n')
 }

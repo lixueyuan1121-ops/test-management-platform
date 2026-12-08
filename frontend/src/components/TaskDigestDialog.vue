@@ -22,7 +22,10 @@
     <div v-if="shareUrl" class="digest-share">
       <span>在线 HTML：</span><el-link :href="shareUrl" target="_blank" rel="noopener noreferrer" type="primary">{{ shareUrl }}</el-link>
       <el-button size="small" :disabled="manualIncomplete || publishing" @click="copyLink">复制链接</el-button>
-      <span class="share-note">持有短链可查看本次发布内容</span>
+      <span class="share-note">{{ draft.share_link_type === 'direct' ? '官方 HTML 直链' : '公开短链' }}</span>
+    </div>
+    <div v-if="shareUrl && draft.verified_direct_url && draft.verified_direct_url !== shareUrl" class="digest-share">
+      <el-link :href="draft.verified_direct_url" target="_blank" rel="noopener noreferrer" type="primary">备用 HTML 直链</el-link>
     </div>
     <div v-if="shareUrl && draft.manual_url" class="digest-share">
       <span>使用说明和相关案例详见</span>
@@ -31,13 +34,13 @@
     <el-alert v-if="shareUrl && manualIncomplete" class="shortlink-warning" type="warning" :closable="false"
       :title="draft.manual_error || '手册短链尚未生成，请稍后重试。'" />
     <div v-if="draft.share_path && !currentPublication" class="share-note">正文已修改，请重新发布 HTML 生成新链接。</div>
-    <el-alert v-if="currentPublication && !shareUrl" class="shortlink-warning" type="warning" :closable="false" title="公开短链暂不可用。可先打开项目内 HTML 日报，稍后重试公开链接。" />
+    <el-alert v-if="currentPublication && !shareUrl" class="shortlink-warning" type="warning" :closable="false" title="公开 HTML 暂不可用。可先打开项目内 HTML 日报，稍后重试公开链接。" />
     <template #footer>
       <span v-if="savedAt" class="saved-at">已保存 {{ savedAt }}</span>
       <el-button :disabled="publishing" @click="close">关闭</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('md')">导出 Markdown</el-button>
       <el-button :disabled="!draft.content || loading" @click="exportDraft('txt')">导出文本</el-button>
-      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && (!shareUrl || manualIncomplete) ? '重试生成短链' : '发布 HTML 报告' }}</el-button>
+      <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && (draft.share_link_type !== 'short' || manualIncomplete) ? '重试生成短链' : '发布 HTML 报告' }}</el-button>
       <el-button v-if="!readOnly" type="primary" :disabled="loading || publishing || !draft.content" :loading="saving" @click="save">保存日报</el-button>
     </template>
     <el-dialog :model-value="!!manualCopy" title="手动复制发布内容" width="min(560px, 92vw)" append-to-body @close="manualCopy = ''">
@@ -78,7 +81,8 @@ const history = ref([]), historyVisible = ref(false), historyLoading = ref(false
 let savedSnapshot = ''
 const snapshot = () => JSON.stringify([draft.title, draft.content, draft.report_date])
 const currentPublication = computed(() => snapshot() === publishedSnapshot.value)
-const shareUrl = computed(() => currentPublication.value && draft.share_link_type === 'short'
+const shareUrl = computed(() => currentPublication.value && (draft.share_link_type === 'short' ||
+  (draft.share_link_type === 'direct' && draft.share_hosting === 'nami'))
   ? draft.share_path || '' : '')
 const manualIncomplete = computed(() => ['failed', 'pending'].includes(draft.manual_status))
 const manualCopy = ref('')
@@ -100,15 +104,16 @@ async function publish() {
   const requestedSnapshot = snapshot()
   try {
     const result = await publishTaskDigest(data)
+    draft.verified_direct_url = result.verified_direct_url
     draft.project_html_path = result.project_html_path
     draft.id = result.id; draft.share_path = result.share_path; draft.share_hosting = result.share_hosting; draft.share_link_type = result.share_link_type
     draft.manual_url = result.manual_url; draft.manual_status = result.manual_status; draft.manual_error = result.manual_error
     draft.author_id = result.author_id; draft.author_name = result.author_name
     publishedSnapshot.value = requestedSnapshot; savedSnapshot = requestedSnapshot
     savedAt.value = new Date().toLocaleTimeString()
-    if (result.share_link_type !== 'short') ElMessage.warning('日报已保存，公开短链暂不可用')
+    if (!result.share_path) ElMessage.warning('日报已保存，公开 HTML 暂不可用')
     else if (manualIncomplete.value) ElMessage.warning('日报已保存，功能手册短链待重试')
-    else ElMessage.success('日报已保存，HTML 短链已生成')
+    else ElMessage.success(result.share_link_type === 'direct' ? 'HTML 报告已发布，可复制官方直链' : 'HTML 报告已发布')
   } finally { publishing.value = false }
 }
 async function allowDiscard() {

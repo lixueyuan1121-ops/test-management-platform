@@ -60,7 +60,7 @@ test('administrators can edit and republish other authors reports without taking
   assert.equal(view.draft.author_id, 1)
 })
 
-test('direct and platform links in history cannot be shown or copied, and a real short link can be shown', async () => {
+test('unverified links stay hidden, verified public links are available for the current snapshot', async () => {
   const view = dialog('admin')
   for (const [share_link_type, share_path] of [
     ['direct', 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html'],
@@ -71,6 +71,9 @@ test('direct and platform links in history cannot be shown or copied, and a real
     assert.equal(view.shareUrl.value, '')
     await view.copyLink()
   }
+  const direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html'
+  await view.restore({ ...report, share_link_type: 'direct', share_path: direct, share_hosting: 'nami' })
+  assert.equal(view.shareUrl.value, direct)
   await view.restore({ ...report, share_link_type: 'short', share_path: 'https://report.zhaomi.cn/' })
   assert.equal(view.shareUrl.value, 'https://report.zhaomi.cn/')
   view.draft.title = 'New version'

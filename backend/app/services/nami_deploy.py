@@ -5,7 +5,7 @@
   · 用 requests(平台已依赖)替代 urllib;
   · **平台名用 platform.system()**——原脚本 os.uname() 在 Windows(线上部署形态)会 AttributeError;
   · cookie / cloud_config 路径可经 .env 配置(NAMI_COOKIE_PATH / NAMI_CLOUD_CONFIG_PATH),
-    缺省沿用 skill 的 ~/.openclaw/workspace/config/{.cookie.json,cloud_config.json}。
+    缺省读取当前 Nami Work 的配套配置；旧版安装沿用 ~/.openclaw/workspace/config。
 
 失败(缺凭据/cookie 过期/网关错)一律抛 NamiDeployError,调用方回落自托管 /r/<code>,不阻断一条龙。
 凭据在服务器上不存在或过期时,is_configured() 返回 False,调用方直接跳过(不发无谓请求)。
@@ -46,14 +46,25 @@ class NamiAuthError(NamiDeployError):
     """Provider explicitly rejected authentication; other failures must not relogin."""
 
 
+def _default_config_dir() -> Path:
+    legacy = Path.home() / ".openclaw/workspace/config"
+    # Keep partial server overrides paired with their original default.
+    if settings.NAMI_COOKIE_PATH or settings.NAMI_CLOUD_CONFIG_PATH:
+        return legacy
+    home = Path(os.environ.get("NAMIWORK_HOME") or Path.home()).expanduser()
+    state = Path(os.environ.get("NAMIWORK_STATE_DIR") or home / ".namiwork").expanduser()
+    current = state / "workspace/config"
+    if (current / ".cookie.json").is_file() and (current / "cloud_config.json").is_file():
+        return current
+    return legacy
+
+
 def _cookie_path() -> Path:
-    p = (settings.NAMI_COOKIE_PATH or "~/.openclaw/workspace/config/.cookie.json")
-    return Path(p).expanduser()
+    return Path(settings.NAMI_COOKIE_PATH or _default_config_dir() / ".cookie.json").expanduser()
 
 
 def _cloud_config_path() -> Path:
-    p = (settings.NAMI_CLOUD_CONFIG_PATH or "~/.openclaw/workspace/config/cloud_config.json")
-    return Path(p).expanduser()
+    return Path(settings.NAMI_CLOUD_CONFIG_PATH or _default_config_dir() / "cloud_config.json").expanduser()
 
 
 def is_configured() -> bool:
@@ -260,6 +271,17 @@ def verify_short_html(url: str, expected_hash: str, max_bytes: int) -> None:
     """Read the public page as a recipient and compare it with the saved HTML."""
     if not is_short_url(url):
         raise NamiDeployError("无效的 HTML 分享短链")
+    verify_public_html(url, expected_hash, max_bytes)
+
+
+def is_uploaded_html_url(url: str | None) -> bool:
+    return isinstance(url, str) and bool(re.fullmatch(
+        r'https://ns\.chat\.360\.cn/zhaomi-so/client-up/[A-Za-z0-9_-]+/index\.html', url))
+
+
+def verify_public_html(url: str, expected_hash: str, max_bytes: int) -> None:
+    if not (is_short_url(url) or is_uploaded_html_url(url)):
+        raise NamiDeployError("无效的公开 HTML 地址")
     target = url
     try:
         for _ in range(4):
@@ -278,6 +300,8 @@ def verify_short_html(url: str, expected_hash: str, max_bytes: int) -> None:
                 mime = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
                 if mime not in ("text/html", "application/xhtml+xml"):
                     raise NamiDeployError("分享链接返回的文件类型不是 HTML")
+                if response.headers.get("Content-Disposition", "").partition(";")[0].strip().lower() == "attachment":
+                    raise NamiDeployError("分享服务返回下载附件")
                 digest, size = hashlib.sha256(), 0
                 for chunk in response.iter_content(65536):
                     size += len(chunk)

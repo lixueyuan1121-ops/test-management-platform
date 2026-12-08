@@ -71,3 +71,28 @@ class ReportPublishingTests(unittest.TestCase):
             self.assertFalse(nd.settings.NAMI_SHORTLINK_ENABLED)
             shorten.side_effect=nd.NamiDeployError('unavailable')
             self.assertEqual(nd.deploy_html('html',prefer_shortlink=True),'https://ns.chat.360.cn/client-up/abc/index.html')
+
+
+class DigestPublicationTests(unittest.TestCase):
+    def test_broken_legacy_short_recovers_via_verified_official_upload(self):
+        nd = service.nami_deploy
+        broken = 'https://old.zhaomi.cn/'
+        direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/report/index.html'
+        html = '<html><body>本次日报</body></html>'
+        from requests import Response
+
+        def get(url, **kwargs):
+            response = Response()
+            response.status_code = 403 if url == broken else 200
+            response.headers['Content-Type'] = 'application/json' if url == broken else 'text/html'
+            response._content = b'{}' if url == broken else html.encode()
+            response._content_consumed = True
+            return response
+
+        with (patch.object(nd.settings, 'NAMI_DEPLOY_ENABLED', True),
+              patch.object(nd, 'is_configured', return_value=True),
+              patch.object(nd, 'deploy_html', return_value=direct) as upload,
+              patch.object(nd, 'shorten_uploaded_url', return_value=broken),
+              patch.object(nd.requests, 'get', side_effect=get)):
+            self.assertEqual(service.publish_digest_html(html, broken), (direct, 'nami_direct', direct))
+            upload.assert_called_once_with(html, prefer_shortlink=False)
