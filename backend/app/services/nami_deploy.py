@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -254,6 +254,42 @@ def is_short_url(url: str | None) -> bool:
                     parsed.path in ('', '/') and not parsed.query and not parsed.fragment)
     except ValueError:
         return False
+
+
+def verify_short_html(url: str, expected_hash: str, max_bytes: int) -> None:
+    """Read the public page as a recipient and compare it with the saved HTML."""
+    if not is_short_url(url):
+        raise NamiDeployError("无效的 HTML 分享短链")
+    target = url
+    try:
+        for _ in range(4):
+            with requests.get(target, timeout=(5, 12), stream=True, allow_redirects=False) as response:
+                if response.is_redirect:
+                    target = urljoin(target, response.headers["Location"])
+                    parts = urlsplit(target)
+                    if not (is_short_url(target) or
+                            (parts.scheme == "https" and parts.netloc == "ns.chat.360.cn")):
+                        raise NamiDeployError("分享服务返回了不支持的跳转地址")
+                    continue
+                if response.status_code != 200:
+                    trace = response.headers.get("x-trace-id", "")
+                    trace = trace if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", trace) else "-"
+                    raise NamiDeployError(f"分享服务返回 HTTP {response.status_code} (trace={trace})")
+                mime = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+                if mime not in ("text/html", "application/xhtml+xml"):
+                    raise NamiDeployError("分享链接返回的文件类型不是 HTML")
+                digest, size = hashlib.sha256(), 0
+                for chunk in response.iter_content(65536):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise NamiDeployError("分享页面超过预期大小")
+                    digest.update(chunk)
+                if digest.hexdigest() != expected_hash:
+                    raise NamiDeployError("分享页面与本次发布的 HTML 不一致")
+                return
+        raise NamiDeployError("分享链接跳转次数过多")
+    except (requests.RequestException, ValueError) as exc:
+        raise NamiDeployError(f"分享链接访问失败 ({type(exc).__name__})") from exc
 
 
 def shorten_uploaded_url(url: str) -> str:

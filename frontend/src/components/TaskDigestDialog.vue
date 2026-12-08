@@ -15,6 +15,10 @@
         <el-tab-pane label="预览" name="preview"><div class="md-body digest-preview" v-html="renderMarkdown(draft.content)" /></el-tab-pane>
       </el-tabs>
     </el-form>
+    <div v-if="currentPublication && draft.project_html_path" class="digest-share">
+      <el-link :href="draft.project_html_path" target="_blank" rel="noopener noreferrer" type="primary">打开项目内 HTML 日报</el-link>
+      <span class="share-note">仅项目成员可查看</span>
+    </div>
     <div v-if="shareUrl" class="digest-share">
       <span>在线 HTML：</span><el-link :href="shareUrl" target="_blank" rel="noopener noreferrer" type="primary">{{ shareUrl }}</el-link>
       <el-button size="small" :disabled="manualIncomplete || publishing" @click="copyLink">复制链接</el-button>
@@ -27,7 +31,7 @@
     <el-alert v-if="shareUrl && manualIncomplete" class="shortlink-warning" type="warning" :closable="false"
       :title="draft.manual_error || '手册短链尚未生成，请稍后重试。'" />
     <div v-if="draft.share_path && !currentPublication" class="share-note">正文已修改，请重新发布 HTML 生成新链接。</div>
-    <el-alert v-if="currentPublication && !shareUrl" class="shortlink-warning" type="warning" :closable="false" title="日报已保存，HTML 短链尚未生成，可稍后重试。" />
+    <el-alert v-if="currentPublication && !shareUrl" class="shortlink-warning" type="warning" :closable="false" title="公开短链暂不可用。可先打开项目内 HTML 日报，稍后重试公开链接。" />
     <template #footer>
       <span v-if="savedAt" class="saved-at">已保存 {{ savedAt }}</span>
       <el-button :disabled="publishing" @click="close">关闭</el-button>
@@ -96,12 +100,13 @@ async function publish() {
   const requestedSnapshot = snapshot()
   try {
     const result = await publishTaskDigest(data)
+    draft.project_html_path = result.project_html_path
     draft.id = result.id; draft.share_path = result.share_path; draft.share_hosting = result.share_hosting; draft.share_link_type = result.share_link_type
     draft.manual_url = result.manual_url; draft.manual_status = result.manual_status; draft.manual_error = result.manual_error
     draft.author_id = result.author_id; draft.author_name = result.author_name
     publishedSnapshot.value = requestedSnapshot; savedSnapshot = requestedSnapshot
     savedAt.value = new Date().toLocaleTimeString()
-    if (result.share_link_type !== 'short') ElMessage.warning('日报已保存，但短链暂未生成，请稍后重试')
+    if (result.share_link_type !== 'short') ElMessage.warning('日报已保存，公开短链暂不可用')
     else if (manualIncomplete.value) ElMessage.warning('日报已保存，功能手册短链待重试')
     else ElMessage.success('日报已保存，HTML 短链已生成')
   } finally { publishing.value = false }

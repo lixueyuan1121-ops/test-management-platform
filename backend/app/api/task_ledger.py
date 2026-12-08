@@ -1,6 +1,7 @@
 """提测台账的日报快照与发版归档。原逐任务日报和验收关系不变。"""
 import json
 import hashlib
+import logging
 import secrets
 import re
 
@@ -15,7 +16,9 @@ from app.db.session import get_db
 from app.models import Project, ReleaseRecord, Task, TaskDigest, User
 from app.schemas.common import ok
 from app.schemas.task_ledger import DigestGenerate, DigestSave, TaskReleaseCreate
-from app.services.nami_deploy import is_short_url
+from app.services.nami_deploy import is_short_url, verify_short_html, NamiDeployError
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/task-ledger", tags=["task-ledger"])
 READ_ROLES = (ProjectRole.admin, ProjectRole.member, ProjectRole.guest)
@@ -48,12 +51,12 @@ def digest_out(row, db=None):
                    .order_by(TaskDigestPublication.id.desc()).first()) if db else None
     deployment = db.get(TaskDigestDeployment, publication.id) if db and publication else None
     manual = db.get(TaskDigestManual, publication.id) if publication else None
-    short_url = deployment.url if deployment and is_short_url(deployment.url) else None
+    short_url = deployment.url if deployment and deployment.hosting == 'nami' and is_short_url(deployment.url) else None
     return {"id": row.id, "project_id": row.project_id, "report_date": str(row.report_date),
             "author_id": row.author_id, "author_name": author.name if author else '',
             "title": row.title, "content": row.content, "task_ids": json.loads(row.task_ids),
             "filter_summary": row.filter_summary, "updated_at": row.updated_at,
-            "share_path": short_url,
+            "share_path": short_url, "project_html_path": f"/d/{publication.code}" if publication else None,
             "manual_url": manual.short_url if manual else None,
             "manual_status": ("ready" if manual.short_url else "failed" if manual.error else "pending") if manual else "none",
             "manual_error": manual.error if manual else None,
@@ -141,22 +144,33 @@ def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User =
     db.flush()
     publication_id, digest_id = publication.id, row.id
     deployed = db.get(TaskDigestDeployment, publication_id)
-    existing_url = deployed.url if deployed is not None and deployed.hosting == 'nami' else None
+    previous = (deployed.url, deployed.hosting) if deployed else None
+    existing_url = deployed.url if deployed and deployed.hosting in ('nami', 'nami_pending') else None
     from app.services.task_feature_manual import prepare_manual, publish_manual
     manual_job = prepare_manual(db, publication, row)
-    has_short_url = is_short_url(existing_url)
-    db.commit()  # Do not hold a DB connection during the shared service's upload.
-    if not has_short_url:
+    db.commit()  # Upload and verify outside the database transaction.
+    if is_short_url(existing_url):
+        url = existing_url
+    else:
         from app.services.report_publishing import publish_html
-        published = publish_html(html, prefer_shortlink=True, existing_url=existing_url)
-        db.get(TaskDigestPublication, publication_id, with_for_update=True)
-        deployed = db.get(TaskDigestDeployment, publication_id, populate_existing=True)
-        if published['url']:
-            if deployed is None:
-                db.add(TaskDigestDeployment(publication_id=publication_id, **published))
-            elif not is_short_url(deployed.url):
-                # An upload URL is only a retry checkpoint. A late failure must not replace a short link.
-                deployed.url, deployed.hosting = published['url'], published['hosting']
+        url = publish_html(html, prefer_shortlink=True, existing_url=existing_url)['url']
+    if url:
+        hosting = 'nami'
+        if is_short_url(url):
+            try:
+                verify_short_html(url, html_hash, len(html.encode('utf-8')))
+            except NamiDeployError as exc:
+                log.warning("日报短链校验失败 publication_id=%s: %s", publication_id, exc)
+                hosting = 'nami_pending'
+        db.get(TaskDigestPublication, publication_id, with_for_update=True, populate_existing=True)
+        deployed = db.get(TaskDigestDeployment, publication_id, with_for_update=True, populate_existing=True)
+        if deployed is None:
+            db.add(TaskDigestDeployment(publication_id=publication_id, url=url, hosting=hosting))
+        elif (deployed.url, deployed.hosting) == previous or (
+            is_short_url(url) and hosting == 'nami' and
+            (deployed.hosting == 'nami_pending' or not is_short_url(deployed.url))
+        ):
+            deployed.url, deployed.hosting = url, hosting
         db.commit()
     if manual_job:
         publish_manual(db, manual_job)

@@ -7,7 +7,6 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
 
 import requests
 from sqlalchemy import func
@@ -101,28 +100,10 @@ def merge_manual(sources):
 
 
 def verify_manual(url, expected_hash):
-    if not nami_deploy.is_short_url(url):
-        raise ManualError("短链服务未返回有效的手册短链")
-    target = url
-    for _ in range(4):
-        with requests.get(target, timeout=(5, 20), stream=True, allow_redirects=False) as response:
-            if response.is_redirect:
-                target = urljoin(target, response.headers["Location"])
-                parts = urlsplit(target)
-                if parts.scheme != "https" or not (nami_deploy.is_short_url(target) or parts.netloc == "ns.chat.360.cn"):
-                    break
-                continue
-            response.raise_for_status()
-            digest, size = hashlib.sha256(), 0
-            for chunk in response.iter_content(65536):
-                size += len(chunk)
-                if size > MAX_TOTAL + 5 * 1024 * 1024:
-                    raise ManualError("短链返回的页面超过手册大小限制")
-                digest.update(chunk)
-            if digest.hexdigest() == expected_hash:
-                return
-            break
-    raise ManualError("短链返回的页面与本次合并的手册不一致，请检查服务端短链配置后重试")
+    try:
+        nami_deploy.verify_short_html(url, expected_hash, MAX_TOTAL + 5 * 1024 * 1024)
+    except nami_deploy.NamiDeployError as exc:
+        raise ManualError(str(exc)) from exc
 
 
 def publish_manual(db, job):
