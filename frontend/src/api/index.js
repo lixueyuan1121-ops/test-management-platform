@@ -297,6 +297,18 @@ export async function exportPlaywrightOne(cid) {
   return true
 }
 
+export async function downloadEvalCases(projectId, queryIds) {
+  try {
+    const response = await http.post('/ai/eval-queries/export', { project_id: projectId, query_ids: queryIds }, {
+      responseType: 'blob', returnResponse: true, silent: true, timeout: 0,
+    })
+    const ext = response.data.type.includes('zip') ? 'zip' : 'md'
+    _saveBlob(response.data, _filenameFromResp(response, '对话测评用例.' + ext))
+  } catch (error) {
+    throw new Error(await _blobErrorMsg(error))
+  }
+}
+
 // 批量导出：下载 zip。返回被跳过的用例 id 数组（后端经 X-Export-Skipped 头告知）。
 export async function exportPlaywrightBulk(ids) {
   const resp = await http.post('/ai/testcases/export-playwright', { ids }, {

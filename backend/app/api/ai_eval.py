@@ -9,6 +9,10 @@ import logging
 import re
 import secrets
 from pathlib import Path
+from urllib.parse import quote, urlsplit
+from datetime import date
+from fastapi.responses import Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
@@ -297,6 +301,47 @@ class EvalQueryImportIn(BaseModel):
 
 _INPUT_ROOT = Path(__file__).resolve().parents[2] / "uploads" / "eval_inputs"
 _MAX_INPUT_BYTES = 20 * 1024 * 1024
+
+
+class EvalCaseExportIn(BaseModel):
+    project_id: int
+    query_ids: list[int] = Field(min_length=1)
+
+
+@router.post("/eval-queries/export")
+def export_eval_queries(body: EvalCaseExportIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    from app.services import eval_case_export as exporter
+    assert_project_role(db, user, body.project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
+    ids = list(dict.fromkeys(body.query_ids))
+    by_id = {}
+    for offset in range(0, len(ids), 500):
+        cases = db.query(EvalQuery).filter(EvalQuery.project_id == body.project_id,
+                                           EvalQuery.id.in_(ids[offset:offset + 500])).all()
+        by_id.update((case.id, _to_query_out(case)) for case in cases)
+    if len(by_id) != len(ids):
+        raise HTTPException(404, detail='部分用例已删除或不属于当前项目，请刷新后重新选择')
+    project = db.get(Project, body.project_id)
+    if project is None:
+        raise HTTPException(404, detail='项目不存在')
+    name = project.name
+    rows = [by_id[i] for i in ids]
+    db.rollback()  # Release the read connection before fetching attachment bytes.
+    with_files = any(row['attachments'] for row in rows)
+    ext = 'zip' if with_files else 'md'
+    download_name = exporter.filename(name) + '-对话测评用例-' + date.today().isoformat() + '.' + ext
+    headers = {'Content-Disposition': "attachment; filename*=UTF-8''" + quote(download_name, safe='')}
+    if not with_files:
+        return Response(exporter.markdown(rows, name), media_type='text/markdown', headers=headers)
+    origins = {urlsplit(url).netloc.lower() for url in (str(request.base_url), settings.PLATFORM_BASE_URL) if url}
+    try:
+        bundle = exporter.archive(rows, body.project_id, name, _INPUT_ROOT, origins)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    headers['Content-Length'] = str(bundle.seek(0, 2))
+    bundle.seek(0)
+    return StreamingResponse(iter(lambda: bundle.read(128 * 1024), b''), media_type='application/zip',
+                             headers=headers, background=BackgroundTask(bundle.close))
 
 
 @router.post("/eval-queries/import-attachment")

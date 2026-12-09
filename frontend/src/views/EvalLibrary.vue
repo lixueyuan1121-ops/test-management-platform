@@ -23,7 +23,7 @@
         <span class="count-info" v-if="!loading">共 {{ queries.length }} 条</span>
         <span class="sel-info">已选 {{ selected.length }} 条</span>
         <div class="spacer" />
-        <el-button size="small" :icon="Download" :disabled="loading || !selected.length" @click="exportSelected">导出 Markdown</el-button>
+        <el-button size="small" :icon="Download" :loading="exporting" :disabled="loading || !selected.length" @click="exportSelected">{{ selected.some(row => row.attachments?.length) ? '导出 ZIP（含附件）' : '导出 Markdown' }}</el-button>
         <el-button v-if="canDelete" type="danger" plain size="small" :icon="Delete"
           :disabled="!selected.length || deletingId !== null || loading" :loading="batchDeleting"
           @click="removeSelectedQueries">批量删除</el-button>
@@ -225,13 +225,11 @@
 
 <script setup>
 import EvalArtifactRules from '@/components/EvalArtifactRules.vue'
-import { updateEvalQuery } from '@/api'
+import { downloadEvalCases, updateEvalQuery } from '@/api'
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Collection, Upload, Download, Delete } from '@element-plus/icons-vue'
 import { listEvalEngines, listEvalQueries, listMyDevices, listEvalDevices, enqueueEvalQueries, listEvalDimensions, expandEvalQuery, parameterizeEvalQuery, importEvalQueries, uploadEvalImportAttachment, listEvalTasks, deleteEvalQuery, batchDeleteEvalQueries } from '@/api'
-import { evalCasesMarkdown } from '@/utils/evalCaseMarkdown'
-import { downloadText, localDate } from '@/utils/taskLedger'
 import { useAuthStore } from '@/store/auth'
 import { useAppStore } from '@/store/app'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
@@ -358,13 +356,16 @@ const TEMPLATE_EXAMPLE = [
 const sorted = computed(() => [...queries.value].sort((a, b) =>
   String(a.conversation_group || '').localeCompare(String(b.conversation_group || '')) || (a.turn_index ?? 0) - (b.turn_index ?? 0)))
 
-function exportSelected() {
-  if (loading.value || !selected.value.length) return
+const exporting = ref(false)
+async function exportSelected() {
+  if (exporting.value || loading.value || !selected.value.length) return
   const ids = new Set(selected.value.map(row => row.id))
-  const rows = sorted.value.filter(row => ids.has(row.id))
-  if (!rows.length) return
-  const name = projects.value.find(project => project.id === pid.value)?.name || '项目'
-  downloadText(evalCasesMarkdown(rows, name), name + '-对话测评用例-' + localDate() + '.md', 'text/markdown;charset=utf-8')
+  const selectedIds = sorted.value.filter(row => ids.has(row.id)).map(row => row.id)
+  if (!selectedIds.length) return
+  exporting.value = true
+  try { await downloadEvalCases(pid.value, selectedIds) }
+  catch (error) { ElMessage.error(error.message) }
+  finally { exporting.value = false }
 }
 
 onMounted(async () => {
