@@ -42,6 +42,7 @@ def _to_query_out(q: EvalQuery) -> dict:
         "prompt": q.prompt,
         "dimension": q.dimension,
         "expected": q.expected,
+        "dialog_options": json.loads(q.dialog_options) if q.dialog_options else {},
         "verification_rules": json.loads(q.verification_rules) if q.verification_rules else [],
         "attachments": json.loads(q.attachments) if q.attachments else [],
         "conversation_group": q.conversation_group,
