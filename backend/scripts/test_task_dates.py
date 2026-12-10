@@ -12,7 +12,7 @@ from app.api import tasks, checklist
 from app.core.deps import get_current_user
 from app.core.enums import TaskStatus, ProjectRole
 from app.db.session import Base, get_db
-from app.models import User, Project, ProjectMember, Task, ChecklistItem
+from app.models import User, Project, ProjectMember, ReleaseRecord, Task, ChecklistItem
 
 
 class TaskDatesTests(unittest.TestCase):
@@ -82,6 +82,24 @@ class TaskDatesTests(unittest.TestCase):
         response = self.client.get('/api/tasks/versions', params={'project_id': 1})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['data'], ['3.26.0', '3.28.0'])
+
+    def test_version_archive_status_uses_release_records_in_the_same_project(self):
+        with self.factory() as db:
+            release = ReleaseRecord(project_id=1, version='3.47.0', release_date=date(2026, 12, 8))
+            db.add_all([release, ReleaseRecord(project_id=2, version='3.48.0', release_date=date(2026, 12, 9))])
+            db.flush()
+            db.get(Task, 1).target_version = '3.47.0'
+            db.get(Task, 2).target_version = '3.47.0'
+            db.get(Task, 2).release_record_id = release.id
+            db.get(Task, 3).target_version = '3.48.0'
+            db.get(Task, 4).target_version = '不跟版'
+            db.commit()
+        params = {'project_id': 1, 'with_archive_status': True}
+        self.assertEqual(self.client.get('/api/tasks/versions', params=params).json()['data'], [
+            {'version': '3.47.0', 'archived': True}, {'version': '3.48.0', 'archived': False},
+            {'version': '不跟版', 'archived': False}])
+        self.assertEqual(self.client.get('/api/tasks/versions', params={'project_id': 1}).json()['data'],
+                         ['3.47.0', '3.48.0', '不跟版'])
 
     def test_version_options_require_project_access(self):
         with self.factory() as db:

@@ -211,7 +211,7 @@
             <el-option v-for="(m, k) in STATUS_META" :key="k" :label="m.label" :value="k" />
           </el-select>
         </el-form-item>
-        <TaskLedgerFields :form="form" :versions="versions" :linked="dialog.linked" />
+        <TaskLedgerFields :form="form" :versions="versions" :archived-versions="dialog.id ? archivedVersions : undefined" :linked="dialog.linked" />
         <el-form-item label="任务说明"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <template #footer>
@@ -337,7 +337,9 @@ const initialFilters = () => ({ keyword: '', status: [], owner: [], priority: []
 const filters = reactive(initialFilters())
 const versionFiltering = computed(() => filters.version.length > 0)
 const filteredTasks = computed(() => filterLedger(tasks.value, filters))
-const versions = ref([])
+const versionOptions = ref([])
+const versions = computed(() => versionOptions.value.map(option => option.version))
+const archivedVersions = computed(() => new Set(versionOptions.value.filter(option => option.archived).map(option => option.version)))
 const selectedTasks = computed(() => filteredTasks.value.filter(t => selection.value.some(s => s.id === t.id)))
 const copyingRequirements = ref(false)
 async function copySelectedRequirements() {
@@ -415,7 +417,7 @@ let loadVersion = 0
 async function load() {
   const seq = ++loadVersion, projectId = pid.value
   const filterDates = taskDateQuery(dateRange.value, filters.version)
-  tasks.value = []; selection.value = []; members.value = []; loadError.value = false
+  tasks.value = []; selection.value = []; members.value = []; versionOptions.value = []; loadError.value = false
   if (!projectId) return
   setLastProjectId(projectId)
   loading.value = true
@@ -424,11 +426,11 @@ async function load() {
       listTasks({ project_id: projectId, ...filterDates }),
       getChecklistSummary(projectId, filterDates).catch(() => null),
       listMembers(projectId),
-      listTaskVersions(projectId),
+      listTaskVersions(projectId, true),
     ])
     if (seq !== loadVersion) return
     members.value = projectMembers
-    versions.value = projectVersions
+    versionOptions.value = projectVersions
     const summary = summaryResult || {}
     tasks.value = rows.map(t => ({ ...t, _summary: summary[String(t.id)] || null,
       _summaryFailed: summaryResult === null, _items: null, _itemsLoading: false,

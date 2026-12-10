@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import assert_project_role, get_current_user
 from app.core.enums import ProjectRole, TaskStatus
 from app.db.session import get_db
-from app.models import Project, ProjectMember, Task, TaskAssignee, User
+from app.models import Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
 from app.schemas.common import ok
 from app.schemas.task import TaskCreate, TaskLedgerFields, TaskOut, TaskUpdate
 from app.models.task import TaskSourceReceipt
@@ -147,15 +147,22 @@ def list_tasks(
 @router.get("/versions")
 def list_task_versions(
     project_id: int = Query(...),
+    with_archive_status: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """归属版本选项来自项目全部任务，避免历史版本被日期范围隐藏。"""
     assert_project_role(db, user, project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
-    rows = db.query(Task.target_version).filter(
+    query = db.query(Task.target_version).filter(
         Task.project_id == project_id, Task.target_version.isnot(None), Task.target_version != '',
-    ).distinct().order_by(Task.target_version).all()
-    return ok([version for (version,) in rows])
+    )
+    if with_archive_status:
+        archived = db.query(ReleaseRecord.id).filter(
+            ReleaseRecord.project_id == project_id, ReleaseRecord.version == Task.target_version,
+        ).exists()
+        rows = query.add_columns(archived).distinct().order_by(Task.target_version).all()
+        return ok([{'version': version, 'archived': bool(is_archived)} for version, is_archived in rows])
+    return ok([version for (version,) in query.distinct().order_by(Task.target_version)])
 
 
 @router.post("")
