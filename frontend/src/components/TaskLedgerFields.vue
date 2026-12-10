@@ -1,6 +1,6 @@
 <template>
   <el-form-item label="归属版本">
-    <el-select v-model="form.target_version" filterable :allow-create="!archivedVersions.has(versionQuery.trim())" default-first-option
+    <el-select v-model="form.target_version" filterable :allow-create="!hiddenVersions.has(versionQuery.trim())" default-first-option
       :filter-method="filterVersions" @visible-change="open => { if (!open) versionQuery = '' }" clearable :disabled="linked" placeholder="版本号或前端、云端版、不跟版等" style="width:100%">
       <el-option v-for="v in visibleVersions" :key="v" :label="v" :value="v" />
     </el-select>
@@ -26,9 +26,9 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { RISK_META } from '@/utils/taskLedger'
-const props = defineProps({ form: { type: Object, required: true }, versions: { type: Array, default: () => [] }, archivedVersions: { type: Set, default: () => new Set() }, linked: Boolean })
+const props = defineProps({ form: { type: Object, required: true }, versions: { type: Array, default: () => [] }, hiddenVersions: { type: Set, default: () => new Set() }, linked: Boolean })
 const versionQuery = ref('')
-const visibleVersions = computed(() => props.versions.filter(version => !props.archivedVersions.has(version) &&
+const visibleVersions = computed(() => props.versions.filter(version => !props.hiddenVersions.has(version) &&
   version.toLowerCase().includes(versionQuery.value.trim().toLowerCase())))
 function filterVersions(query) { versionQuery.value = query }
 </script>

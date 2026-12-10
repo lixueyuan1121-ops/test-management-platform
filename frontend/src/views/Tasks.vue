@@ -211,7 +211,7 @@
             <el-option v-for="(m, k) in STATUS_META" :key="k" :label="m.label" :value="k" />
           </el-select>
         </el-form-item>
-        <TaskLedgerFields :form="form" :versions="versions" :archived-versions="dialog.id ? archivedVersions : undefined" :linked="dialog.linked" />
+        <TaskLedgerFields :form="form" :versions="versions" :hidden-versions="dialog.id ? hiddenEditVersions : undefined" :linked="dialog.linked" />
         <el-form-item label="任务说明"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <template #footer>
@@ -339,7 +339,11 @@ const versionFiltering = computed(() => filters.version.length > 0)
 const filteredTasks = computed(() => filterLedger(tasks.value, filters))
 const versionOptions = ref([])
 const versions = computed(() => versionOptions.value.map(option => option.version))
-const archivedVersions = computed(() => new Set(versionOptions.value.filter(option => option.archived).map(option => option.version)))
+const excludedEditVersions = ['20261112212203', '20261113214624', '20261125183109', '3.26.0']
+const hiddenEditVersions = computed(() => new Set([
+  ...excludedEditVersions,
+  ...versionOptions.value.filter(option => option.archived).map(option => option.version),
+]))
 const selectedTasks = computed(() => filteredTasks.value.filter(t => selection.value.some(s => s.id === t.id)))
 const copyingRequirements = ref(false)
 async function copySelectedRequirements() {
