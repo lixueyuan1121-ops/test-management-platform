@@ -4,6 +4,7 @@
       <el-select v-if="projects.length" v-model="pid" aria-label="当前项目" filterable class="project" @change="selectProject">
         <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
       </el-select>
+      <WeeklyReportButton v-if="auth.user?.username === 'lixueyuan'" />
       <el-button :icon="Refresh" :loading="loading" @click="refresh">刷新</el-button>
     </template>
     <div v-if="loading && !board" class="surface pad"><el-skeleton :rows="6" animated /></div>
@@ -101,12 +102,15 @@ import { Refresh, ArrowRight, Warning, User, List, Monitor, Notebook } from '@el
 import WorkspacePage from '@/components/WorkspacePage.vue'
 import MemberActivityList from '@/components/MemberActivityList.vue'
 import ActivityKindBadge from '@/components/ActivityKindBadge.vue'
+import WeeklyReportButton from '@/components/WeeklyReportButton.vue'
+import { useAuthStore } from '@/store/auth'
 import ActivityTrend from '@/components/ActivityTrend.vue'
 import { summarizeActivity } from '@/utils/teamActivityChart'
 import { teamActivity } from '@/api'
 import { useAppStore } from '@/store/app'
 import { pickDefaultProjectId } from '@/utils/lastProject'
 
+const auth = useAuthStore()
 const app = useAppStore()
 const projects = ref([]), pid = ref(null), board = ref(null)
 const loading = ref(true), error = ref('')

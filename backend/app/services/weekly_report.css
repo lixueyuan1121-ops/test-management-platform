@@ -1,0 +1,31 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #f2f5f5; color: #203438; font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere }
+main { max-width: 880px; margin: auto; padding: 32px 20px }
+header, section { margin-bottom: 20px; padding: clamp(20px, 4vw, 38px); border: 1px solid #d9e2df; border-radius: 14px; background: white }
+header { background: #163c40; color: #fff }
+header time { color: #abdcd1; font-size: 14px; font-variant-numeric: tabular-nums }
+h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; margin: .45em 0 .65em }
+h2 { font-size: 23px; margin: 0 0 14px }
+h3 { margin: 24px 0 4px; color: #17594f }
+h4, figcaption { font-size: 15px; margin: 18px 0 8px; font-weight: 650 }
+p { margin: 7px 0; white-space: pre-line }
+small { display: block; color: #526a6c }
+details { margin: 12px 0 }
+summary { color: #235e55; cursor: pointer; font-weight: 650 }
+ul { margin: 0; padding: 0; list-style: none }
+li { padding: 14px 0; border-top: 1px solid #d9e2df }
+li strong { display: block; white-space: pre-line }
+.releases li, .day { display: flex; align-items: baseline; gap: 14px }
+.releases time { color: #17675b; font-weight: bold }
+.state { display: block; color: #24635c; font-size: 13px; font-weight: 650 }
+.scroll { max-width: 100%; overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 14px; white-space: nowrap }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #d9e2df }
+th { background: #eef5f2 }
+figure { margin: 22px 0 0 }
+.day { align-items: center; font-size: 14px; color: #425d60 }
+.day b { min-width: 4em }
+.track { flex: 1; background: #e6efed; height: 8px; border-radius: 4px; overflow: hidden }
+.track i { display: block; background: #287a70; height: 100% }
+@media(max-width: 600px) { main { padding: 10px } section, header { padding: 18px } }
+@media print { body, header { background: white; color: black } header time { color: #345 } main { max-width: none; padding: 0 } li, tr { break-inside: avoid } }

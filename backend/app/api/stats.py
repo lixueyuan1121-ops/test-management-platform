@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session
 
@@ -15,14 +15,29 @@ from app.services.claude_runner import _SELECTOR_FIX_MARK
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
 
-def _visible_project_ids(db: Session, user: User) -> list[int]:
+def _visible_project_ids(db: Session, user: User, roles=None) -> list[int]:
     """当前用户可统计的项目集合：平台管理员=全部项目；普通用户=其参与的项目。"""
     if user.is_platform_admin:
         return [pid for (pid,) in db.query(Project.id).all()]
-    return [
-        pid for (pid,) in
-        db.query(ProjectMember.project_id).filter(ProjectMember.user_id == user.id).all()
-    ]
+    query = db.query(ProjectMember.project_id).filter(ProjectMember.user_id == user.id)
+    if roles:
+        query = query.filter(ProjectMember.role.in_(roles))
+    return [pid for (pid,) in query]
+
+
+@router.post("/weekly-report")
+def generate_weekly_report(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.username != "lixueyuan":
+        raise HTTPException(403, detail="当前账号没有生成团队周报的权限")
+    from app.services.weekly_report import current_week
+    from app.services.weekly_report_html import render_week
+    from app.services.weekly_report_share import share_week
+
+    project_ids = _visible_project_ids(db, user, (ProjectRole.admin, ProjectRole.member))
+    if not project_ids:
+        raise HTTPException(403, detail="暂无可生成周报的项目")
+    report = render_week(current_week(db, project_ids))
+    return ok({**report, **share_week(db, report["html"])})
 
 
 @router.get("/team-activity")

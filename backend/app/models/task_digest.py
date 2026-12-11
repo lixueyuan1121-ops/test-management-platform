@@ -73,3 +73,12 @@ class TaskDigestReleaseCopy(Base):
     __tablename__ = "task_digest_release_copy"
     publication_id: Mapped[int] = mapped_column(ForeignKey("task_digest_publication.id", ondelete="CASCADE"), primary_key=True)
     body: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))
+
+
+class WeeklyReportDeployment(Base):
+    """Verified publication or an upload checkpoint, keyed by immutable HTML content."""
+    __tablename__ = "weekly_report_deployment"
+    html_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    url: Mapped[str | None] = mapped_column(Text)
+    hosting: Mapped[str | None] = mapped_column(String(24))
+    verified_direct_url: Mapped[str | None] = mapped_column(Text)
