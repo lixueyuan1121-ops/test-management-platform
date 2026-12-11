@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import EvalRunStatus, ProjectStatus, TaskStatus, UserStatus
 from app.db.clock import db_now
-from app.models import DailyReport, EvalQuery, EvalRun, EvalTask, Project, ProjectMember, ReleaseRecord, Task, User
+from app.models import DailyReport, EvalRun, Project, ProjectMember, ReleaseRecord, Task, User
 from app.services.team_activity import SHANGHAI
 
 
@@ -23,13 +23,12 @@ class PersonWork:
     eval_runs: int = 0
     hours: Decimal = Decimal(0)
     reports: int = 0
-    highlights: list[str] = field(default_factory=list)
+    focus_areas: list[str] = field(default_factory=list)
 
 
 @dataclass
 class TaskWork:
     task: Task
-    owners: str
     action_owner: str
     weekly: bool
     went_online: bool
@@ -56,9 +55,8 @@ class ProjectWork:
     people: dict[int, PersonWork] = field(default_factory=dict)
     assigned_by_day: Counter = field(default_factory=Counter)
     tasks: list[TaskWork] = field(default_factory=list)
-    evaluations: dict = field(default_factory=dict)
+    evaluation_states: Counter = field(default_factory=Counter)
     releases: list[ReleaseRecord] = field(default_factory=list)
-    eval_runs: int = 0
 
 
 @dataclass
@@ -117,16 +115,12 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
     # Group in SQL without loading run payloads, transcripts or attachments.
     new_run = EvalRun.created_at.between(db_start, db_end)
     active_states = (EvalRunStatus.pending, EvalRunStatus.running, EvalRunStatus.judging)
-    title = func.coalesce(EvalTask.name, EvalQuery.title, "未命名测评")
-    evaluations = (db.query(EvalRun.project_id, EvalRun.enqueued_by, title.label("title"), EvalRun.status,
+    evaluations = (db.query(EvalRun.project_id, EvalRun.enqueued_by, EvalRun.status,
                             func.count().label("total"), func.sum(case((new_run, 1), else_=0)).label("dispatched"))
-                   .outerjoin(EvalTask, EvalTask.id == EvalRun.eval_task_id)
-                   .outerjoin(EvalQuery, EvalQuery.id == EvalRun.eval_query_id)
                    .filter(EvalRun.project_id.in_(project_ids), EvalRun.created_at <= db_end,
                            or_(new_run, EvalRun.project_id.in_(active_ids) & EvalRun.status.in_(active_states),
                                func.coalesce(EvalRun.finished_at, EvalRun.updated_at).between(db_start, db_end)))
-                   .group_by(EvalRun.project_id, EvalRun.enqueued_by, title, EvalRun.status)
-                   .order_by(EvalRun.project_id, title, EvalRun.enqueued_by, EvalRun.status))
+                   .group_by(EvalRun.project_id, EvalRun.enqueued_by, EvalRun.status))
     evaluations = evaluations.all()
 
     terminal = (TaskStatus.online, TaskStatus.closed)
@@ -160,31 +154,30 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
         weekly = bool(assigned or reports[task.id] or any(start <= t <= end for t in events)
                       or (isinstance(task.updated_at, datetime) and db_start <= task.updated_at <= db_end))
         owner_ids = [uid for uid in task.assigned_to_ids if uid in names]
-        owners = "、".join(names[uid] for uid in owner_ids)
         action_owner = "、".join(label for label in _action_labels(task.action_owner)
                                 if label.lstrip("@") not in disabled_labels)
         went_online = isinstance(task.online_at, datetime) and start <= task.online_at <= end
         project = projects[task.project_id]
-        work = TaskWork(task, owners, action_owner, weekly, went_online, project.archived, reports[task.id])
+        work = TaskWork(task, action_owner, weekly, went_online, project.archived, reports[task.id])
         project.tasks.append(work)
         if assigned:
             project.assigned_by_day[task.assigned_date] += 1
         for uid in owner_ids:
             person = project.people.setdefault(uid, PersonWork(name=names[uid]))
-            if weekly and len(person.highlights) < 2:
-                person.highlights.append(task.title)
+            area = (task.module or "").strip() or task.title
+            if area not in person.focus_areas and len(person.focus_areas) < 2:
+                person.focus_areas.append(area)
             person.weekly_tasks += int(weekly)
             person.assigned += int(assigned)
             person.ongoing += int(work.open)
-    for pid, uid, name, state, total, new in evaluations:
+    for pid, uid, state, total, new in evaluations:
         project = projects[pid]
-        project.eval_runs += int(new)
-        project.evaluations.setdefault(name, Counter())[state.value] += total
+        project.evaluation_states[state.value] += total
         if uid in names:
             person = projects[pid].people.setdefault(uid, PersonWork(name=names[uid]))
             person.eval_runs += int(new)
-            if name not in person.highlights and len(person.highlights) < 2:
-                person.highlights.append(name)
+            if "对话测评" not in person.focus_areas:
+                person.focus_areas.append("对话测评")
     return WeeklyReport(monday, today, list(projects.values()))
 
 

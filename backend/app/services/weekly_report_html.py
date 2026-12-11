@@ -1,5 +1,5 @@
 """Compose a shareable management brief and its self-contained HTML edition."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from html import escape
 from pathlib import Path
@@ -10,10 +10,6 @@ STATUS = {
     "waiting_fix": "等待开发修复", "regressing": "正在回归验证", "at_risk": "存在风险",
     "paused": "已暂停", "ready_online": "已完成测试，等待上线", "blocked": "跟进受阻",
     "online": "已上线", "closed": "已关闭",
-}
-EVAL_STATUS = {
-    "pending": "排队中", "running": "执行中", "judging": "判定中", "done": "执行完成",
-    "judged": "已判定", "failed": "执行失败", "cancelled": "已取消",
 }
 PLATFORMS = (("app", "移动端"), ("pc", "PC 端"), ("other", "未分类项目"))
 SHARED_STYLE = Path(__file__).resolve().parents[2] / "skill_adapters" / "feature_report.css"
@@ -82,62 +78,33 @@ def brief_for(projects):
                        not pair[1].open, -pair[1].task.id))
             lines.append(("当前进展", task_sentence(w, p.name if p.id != delivered_project else "")))
         elif not lines:
-            for p in projects:
-                if p.evaluations:
-                    name, counts = next(iter(p.evaluations.items()))
-                    lines.append(("测评进展", f"{short(p.name, 24)}在跟进「{short(name, 32)}」测评，{eval_states(counts)}。"))
-                    break
+            counts = Counter()
+            for project in projects:
+                counts.update(project.evaluation_states)
+            if counts:
+                lines.append(("测评进展", evaluation_summary(counts)))
     return lines or [("本周记录", "本周暂无发版记录，平台也未记录任务或测评进展。")]
 
 
-def eval_states(counts):
-    return "、".join(f"{counts[key]} 次{label}" for key, label in EVAL_STATUS.items() if counts[key])
-
-
-def task_detail(work):
-    t = work.task
-    facts = [STATUS[t.status.value], work.owners or ("待分配" if not t.assigned_to_ids else "暂无在用负责人"),
-             f"{t.assigned_date:%m/%d} 分配"]
-    if work.went_online:
-        facts.append("本周上线")
-    if not work.weekly:
-        facts.append("跨周待跟进")
-    if t.target_version:
-        facts.append(f"计划版本 {t.target_version}")
-    if work.risk and t.affects_release:
-        facts.append("影响发版")
-    if t.risk_level in ("red", "yellow"):
-        facts.append("高风险" if t.risk_level == "red" else "需关注")
-    notes = [("当前进展", t.progress_note), ("结论", t.conclusion), ("关闭原因", t.close_note),
-             ("下一步", t.next_action), ("跟进人", work.action_owner), ("预计完成", t.expected_completion),
-             ("最晚反馈", t.feedback_due_at)]
-    notes.extend((f"{r.report_date:%m/%d} 反馈", r.summary) for r in work.reports)
-    body = "".join(f'<p><b>{label}</b>　{escape(str(value))}</p>' for label, value in notes if value)
-    return (f'<li><strong>{escape(t.title)}</strong><p class="meta">{escape(" · ".join(facts))}</p>'
-            f'{body}</li>')
-
-
-def module_section(tasks):
-    modules = defaultdict(list)
-    for work in tasks:
-        modules[(work.task.module or "").strip()].append(work)
-    blocks = []
-    for name in sorted(modules, key=lambda n: (not any(w.risk for w in modules[n]), not n, n)):
-        works = modules[name]
-        risks = sorted((w for w in works if w.risk), key=risk_order)
-        recent = sorted((w for w in works if w.weekly and not w.risk),
-                        key=lambda w: (not w.went_online, not bool(w.task.conclusion or w.reports or w.task.progress_note),
-                                       -w.task.id))
-        featured = risks[:1] + recent[:1]
-        if not featured:
-            featured = [works[0]]
-        leads = "".join(f'<p class="paragraph">{escape(task_sentence(w))}</p>' for w in featured)
-        detail = "".join(task_detail(w) for w in sorted(works, key=lambda w: (not w.risk, not w.weekly, w.task.id)))
-        extra_risks = f"（{len(risks)} 项需关注）" if len(risks) > 1 else ""
-        blocks.append(f'<div class="module"><h5>{escape(name or "未填写模块")}</h5>{leads}'
-                      f'<details><summary>查看 {len(works)} 项任务记录{extra_risks}</summary><ul class="records">{detail}</ul>'
-                      f'</details></div>')
-    return '<section><h4>业务模块进展</h4>' + "".join(blocks) + '</section>' if blocks else ""
+def evaluation_summary(counts):
+    total = sum(counts.values())
+    lead = f"本周跟进 {total} 次对话测评"
+    if counts["done"] + counts["judged"] == total:
+        return lead + "，已全部完成执行。"
+    if counts["cancelled"] == total:
+        return lead + "，相关执行均已取消。"
+    if counts["pending"] == total:
+        return lead + "，目前等待执行。"
+    notes = []
+    if counts["done"] or counts["judged"]:
+        notes.append("已有执行完成")
+    if counts["pending"] or counts["running"] or counts["judging"]:
+        notes.append("仍有测评在推进")
+    if counts["cancelled"]:
+        notes.append("部分执行已取消")
+    if counts["failed"]:
+        notes.append("执行异常需复核")
+    return "，".join([lead, *notes]) + "。"
 
 
 def releases_section(project):
@@ -154,31 +121,55 @@ def releases_section(project):
     return '<section><h4>本周发版</h4><ul class="release-list">' + "".join(rows) + '</ul></section>'
 
 
+# Each quantitative column has its own scale and unit. Overlapping task counts
+# and test runs must never be added together to calculate a person's workload.
+WORKLOAD_METRICS = (
+    ("weekly_tasks", "本周跟进", "项"),
+    ("ongoing", "当前待跟进", "项"),
+    ("eval_runs", "新下发测评", "次"),
+    ("hours", "登记工时", "小时"),
+)
+
+
+def chart_cell(person, key, label, unit, peak):
+    value = getattr(person, key)
+    recorded = key != "hours" or person.reports > 0
+    number = int(value) if value == int(value) else value
+    value_text = f"{number} {unit}" if recorded else "未填报"
+    width = f"{value / peak:.2%}" if peak and recorded else "0%"
+    note = f'<small>新分配 {person.assigned} 项</small>' if key == "weekly_tasks" and person.assigned else ""
+    return (f'<td class="metric {key}"><span class="metric-label" aria-hidden="true">{label}</span>'
+            f'<span class="reading">{value_text}</span><span class="bar-track" aria-hidden="true">'
+            f'<i style="width:{width}"></i></span>{note}</td>')
+
+
 def members_section(project):
-    active, quiet = [], []
-    for uid, person in sorted(project.people.items(), key=lambda item: (item[1].name, item[0])):
-        if not (person.weekly_tasks or person.ongoing or person.reports or person.highlights or person.eval_runs):
-            quiet.append(person.name)
-            continue
-        pieces = []
-        if person.weekly_tasks:
-            pieces.append(f"本周跟进 {person.weekly_tasks} 项（新分配 {person.assigned} 项）")
-        if person.ongoing:
-            pieces.append(f"当前待跟进 {person.ongoing} 项")
-        if person.eval_runs:
-            pieces.append(f"下发测评 {person.eval_runs} 次")
-        if person.reports:
-            pieces.append(f"登记 {person.hours:g} 小时")
-        titles = "、".join(f"「{short(title, 40)}」" for title in person.highlights)
-        active.append(f'<li><strong>{escape(person.name)}</strong><div><p>{escape(titles)}</p>'
-                      f'<p class="meta">{escape(" · ".join(pieces))}</p></div></li>')
-    if not active and not quiet:
+    if not project.people:
         return ""
-    roster = '<ul class="people">' + "".join(active) + '</ul>' if active else ""
+    active, quiet = [], []
+    for _, person in sorted(project.people.items(), key=lambda item: (item[1].name, item[0])):
+        if person.weekly_tasks or person.ongoing or person.reports or person.focus_areas:
+            active.append(person)
+        else:
+            quiet.append(person.name)
+
+    content = ['<section><h4>项目成员与分工</h4>']
+    if active:
+        peaks = {key: max(getattr(p, key) for p in active) for key, _, _ in WORKLOAD_METRICS}
+        headers = "".join(f'<th scope="col">{label}</th>' for _, label, _ in WORKLOAD_METRICS)
+        rows = []
+        for person in active:
+            focus = " · ".join(short(area, 24) for area in person.focus_areas)
+            cells = "".join(chart_cell(person, key, label, unit, peaks[key]) for key, label, unit in WORKLOAD_METRICS)
+            rows.append(f'<tr><th scope="row">{escape(person.name)}<small>{escape(focus)}</small></th>{cells}</tr>')
+        content.append(f'<figure class="workload-chart"><figcaption>条长按本项目各列最高值折算</figcaption>'
+                       f'<table aria-label="{escape(project.name)}成员工作量条形图"><thead><tr>'
+                       f'<th scope="col">成员 / 主要分工</th>{headers}</tr></thead><tbody>{"".join(rows)}</tbody>'
+                       f'</table></figure>')
     if quiet:
-        roster += (f'<details><summary>本周暂无个人工作记录 · {len(quiet)} 人</summary>'
-                   f'<p class="paragraph">{escape("、".join(quiet))}</p></details>')
-    return '<section><h4>项目成员与分工</h4>' + roster + '</section>'
+        content.append(f'<details><summary>本周暂无个人工作记录 · {len(quiet)} 人</summary>'
+                       f'<p class="paragraph">{escape("、".join(quiet))}</p></details>')
+    return "".join(content) + "</section>"
 
 
 def project_html(project, start, end):
@@ -188,16 +179,12 @@ def project_html(project, start, end):
     facts = [f"发版 {len(project.releases)} 次", f"{weekly} 项任务有更新", f"{ongoing} 项待跟进"]
     if risks:
         facts.append(f"{risks} 项需关注")
-    if project.eval_runs:
-        facts.append(f"下发测评 {project.eval_runs} 次")
     if project.archived:
         facts.append("项目已归档")
     status = "".join(f'<span class="status-pill">{fact}</span>' for fact in facts)
-    content = [releases_section(project), module_section(project.tasks)]
-    if project.evaluations:
-        rows = "".join(f'<li><strong>{escape(name)}</strong>　{eval_states(counts)}</li>'
-                       for name, counts in project.evaluations.items())
-        content.append(f'<section><h4>对话测评</h4><ul class="records">{rows}</ul></section>')
+    content = [releases_section(project)]
+    if project.evaluation_states:
+        content.append(f'<section><h4>对话测评</h4><p class="paragraph">{evaluation_summary(project.evaluation_states)}</p></section>')
     content.append(members_section(project))
     if project.assigned_by_day:
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
@@ -216,7 +203,7 @@ def render_week(report):
     period = f"{report.start:%Y.%m.%d} — {report.end:%Y.%m.%d}"
     groups = defaultdict(list)
     for p in report.projects:
-        if p.tasks or p.evaluations or p.releases or p.people:
+        if p.tasks or p.evaluation_states or p.releases or p.people:
             groups[p.platform or "other"].append(p)
     leads, sections, summary_lines = [], [], []
     for key, label in PLATFORMS:

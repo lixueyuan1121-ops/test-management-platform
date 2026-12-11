@@ -11,27 +11,52 @@
 .weekly .lead dd { font-size: 16px; line-height: 1.8 }
 .weekly .region-title { font-size: 23px; color: #26313d; font-weight: 650 }
 .weekly .version-content h4 { font-size: 16px; margin-bottom: 12px }
-.weekly .module { padding: 12px 0; border-bottom: 1px solid #edf0f3 }
-.weekly .module h5 { font-size: 15px }
 .weekly .paragraph { margin: 8px 0 }
 .weekly details { margin: 8px 0 }
 .weekly summary { cursor: pointer; width: fit-content; color: #315f8b; font-size: 13px }
 .weekly summary:focus-visible { outline: 2px solid #315f8b; outline-offset: 2px }
 .weekly ul { padding: 0; margin: 0; list-style: none }
-.weekly .records li, .weekly .people li, .weekly .release-list li { padding: 10px 0; border-bottom: 1px solid #edf0f3 }
-.weekly .records li:last-child, .weekly .people li:last-child, .weekly .release-list li:last-child { border-bottom: none }
-.weekly .records p, .weekly .release-list p { white-space: pre-line; font-size: 15px }
-.weekly .records { margin: 8px 0 10px 14px }
+.weekly .release-list li { padding: 10px 0; border-bottom: 1px solid #edf0f3 }
+.weekly .release-list li:last-child { border-bottom: none }
+.weekly .release-list p { white-space: pre-line; font-size: 15px }
 .weekly .meta, .weekly .release-meta { color: #646d79; font-size: 13px }
 .weekly .release-meta { display: inline-block; margin-left: 10px }
-.weekly .people li, .weekly .release-list li { display: grid; grid-template-columns: minmax(60px, 16%) minmax(0, 1fr); gap: 12px }
+.weekly .release-list li { display: grid; grid-template-columns: minmax(60px, 16%) minmax(0, 1fr); gap: 12px }
 .weekly .release-list time, .weekly .trend { color: #646d79; font-variant-numeric: tabular-nums; font-size: 14px }
 .weekly .trend li { display: grid; grid-template-columns: 4em minmax(0, 12em) auto; align-items: center; gap: 8px }
 .weekly meter { width: 100% }
+.workload-chart { margin: 0; color: #26313d }
+.workload-chart figcaption { margin-bottom: 10px; font-size: 12px; color: #646d79 }
+.workload-chart table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums }
+.workload-chart th, .workload-chart td { text-align: left; vertical-align: top; padding: 12px 10px }
+.workload-chart thead { background: #f4f6f8; color: #506071; font-size: 12px }
+.workload-chart thead th:first-child { width: 25% }
+.workload-chart tbody tr { border-bottom: 1px solid #e5e9ed }
+.workload-chart tbody th { font-size: 15px; font-weight: 600 }
+.workload-chart small { display: block; margin-top: 4px; color: #646d79; font-size: 12px; font-weight: 400 }
+.workload-chart .metric { --bar: #497ba4; }
+.workload-chart .ongoing { --bar: #b88034 }
+.workload-chart .eval_runs { --bar: #7969a1 }
+.workload-chart .hours { --bar: #398278 }
+.workload-chart .metric-label { display: none }
+.workload-chart .reading { color: #34404c; font-size: 14px; font-weight: 600 }
+.workload-chart .bar-track { display: block; height: 8px; margin-top: 5px; background: #e9edf1; border-radius: 2px; overflow: hidden }
+.workload-chart .bar-track i { display: block; height: 100%; background: var(--bar); border-radius: 2px }
+@media print {
+  .workload-chart .bar-track { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+  .workload-chart tr { break-inside: avoid }
+}
 @media (max-width: 640px) {
   .weekly .lead { display: block }
   .weekly .lead a, .weekly summary { display: inline-flex; align-items: center; min-height: 44px }
   .weekly summary { display: list-item; align-content: center }
-  .weekly .people li { grid-template-columns: 1fr; gap: 2px }
   .weekly .region-title { font-size: 20px }
+  .workload-chart table, .workload-chart tbody { display: block }
+  .workload-chart thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .workload-chart tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; padding: 15px 0 }
+  .workload-chart tbody th, .workload-chart td { padding: 0 }
+  .workload-chart tbody th { grid-column: 1 / -1; font-size: 16px }
+  .workload-chart tbody th small { display: inline; margin-left: 10px }
+  .workload-chart .metric-label { display: block; color: #646d79; font-size: 12px }
+  .workload-chart .bar-track { margin-top: 3px }
 }
