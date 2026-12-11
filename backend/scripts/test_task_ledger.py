@@ -450,6 +450,56 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(r.json()['data']['status'], value.value)
         self.assertEqual(self.client.patch(f"/api/tasks/{old['id']}", json={'risk_level': 'purple'}).status_code, 422)
 
+    def test_duplicate_selected_tasks_are_independent_and_retry_safe(self):
+        from uuid import uuid4
+        from app.models.task import TaskProductRelease
+        task = self.task(assigned_to_ids=[1, 2], title="扫码登录", target_version="1.2",
+                         progress_note="回归通过", feature_html={"name":"qr.html", "content":"<html>扫码</html>"})
+        other = self.task(title="扫码设置")
+        source = self.db.get(Task, task["id"])
+        source.status = TaskStatus.ready_online
+        source.ingest_key = "original-message"
+        source.release_record_id = 123
+        self.db.add(TaskProductRelease(task_id=source.id, product="Android", release_id=123))
+        self.db.add(ChecklistItem(task_id=source.id, project_id=1, test_case_id=8, exec_status="passed"))
+        self.db.commit()
+        self.user_id = 2
+        payload = dict(project_id=1, task_ids=[source.id, other["id"], source.id], request_id=str(uuid4()))
+        url = "/api/tasks/duplicate"
+        response = self.client.post(url, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        ids = response.json()["data"]["created_ids"]
+        self.assertEqual(len(ids), 2)
+        copy = self.db.get(Task, ids[0])
+        self.assertNotEqual(copy.id, source.id)
+        for field in ("title", "assigned_date", "target_version", "progress_note", "status",
+                      "feature_html", "feature_html_name", "feature_html_hash", "assigned_to_ids"):
+            self.assertEqual(getattr(copy, field), getattr(source, field), field)
+        self.assertEqual(copy.assigned_by, 2)
+        self.assertIsNone(copy.ingest_key)
+        self.assertIsNone(copy.release_record_id)
+        self.assertFalse(copy.product_releases)
+        item = self.db.query(ChecklistItem).filter_by(task_id=copy.id).one()
+        self.assertEqual((item.test_case_id, item.exec_status.value), (8, "pending"))
+        self.assertEqual(self.client.patch(f"/api/tasks/{copy.id}", json={"title":"新任务", "feature_html":None}).status_code, 200)
+        self.assertEqual(self.db.get(Task, source.id).title, "扫码登录")
+        self.assertIsNotNone(self.db.get(Task, source.id).feature_html)
+        self.assertEqual(self.client.post(url, json=payload).json()["data"]["created_ids"], [])
+        self.assertEqual(self.db.query(Task).count(), 4)
+        payload["request_id"] = str(uuid4())
+        self.assertEqual(len(self.client.post(url, json=payload).json()["data"]["created_ids"]), 2)
+
+    def test_duplicate_checks_permissions_and_all_sources_before_creating(self):
+        from uuid import uuid4
+        own = self.task()
+        other = self.task(project_id=2)
+        payload = dict(project_id=1, task_ids=[own["id"], other["id"]], request_id=str(uuid4()))
+        self.assertEqual(self.client.post("/api/tasks/duplicate", json=payload).status_code, 400)
+        self.user_id = 3
+        payload["task_ids"] = [own["id"]]
+        self.assertEqual(self.client.post("/api/tasks/duplicate", json=payload).status_code, 403)
+        self.assertEqual(self.db.query(Task).count(), 2)
+
     def test_copy_keeps_fields_without_release_link(self):
         old = self.task(assigned_date=(date.today()-timedelta(days=1)).isoformat(), target_version='3.27.0', risk_level='yellow', affects_release=False)
         r = self.client.post('/api/tasks/copy', params={'project_id':1, 'target_date':self.today})

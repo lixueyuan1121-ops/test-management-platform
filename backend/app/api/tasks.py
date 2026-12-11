@@ -3,14 +3,15 @@ from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from sqlalchemy import or_
+from sqlalchemy import insert, literal, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import assert_project_role, get_current_user
 from app.core.enums import ProjectRole, TaskStatus
 from app.db.session import get_db
-from app.models import Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
+from app.models import ChecklistItem, Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
 from app.schemas.common import ok
+from app.schemas.task_ledger import DuplicateTasks
 from app.schemas.task import TaskCreate, TaskLedgerFields, TaskOut, TaskUpdate
 from app.models.task import TaskSourceReceipt
 from app.services.task_replay import claim_task_source
@@ -351,6 +352,71 @@ def delete_task(
     return ok({"deleted": tid})
 
 
+def _copy_task(source, assigned_by, target_date, status):
+    task = Task(
+        project_id=source.project_id,
+        assigned_by=assigned_by,
+        assigned_to=source.assigned_to,
+        title=source.title,
+        description=source.description,
+        module=source.module,
+        requirement_url=source.requirement_url,
+        developer=source.developer,
+        priority=source.priority,
+        assigned_date=target_date,
+        status=status,
+        **{field: getattr(source, field) for field in TaskLedgerFields.model_fields},
+    )
+    if source.feature_html_name:
+        task.feature_html_name = source.feature_html_name
+        task.feature_html_hash = source.feature_html_hash
+        task.feature_html = source.feature_html
+    _set_assignees(task, source.assigned_to_ids)
+    return task
+
+
+@router.post("/duplicate")
+def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                    background_tasks: BackgroundTasks = None):
+    from app.api.task_ledger import selected_tasks
+    from app.services.task_assignment import dispatch_assignment_notices, queue_assignment
+
+    assert_project_role(db, user, body.project_id, (ProjectRole.admin, ProjectRole.member))
+    sources = selected_tasks(db, body.project_id, body.task_ids, lock=True)
+    created_ids = []
+    notify_ids = []
+    for source in sources:
+        key = f"duplicate:{user.id}:{body.request_id.hex}:{source.id}"
+        if not claim_task_source(db, key, copy_source_id=source.id):
+            continue
+        task = _copy_task(source, user.id, source.assigned_date, source.status)
+        task.team_id = source.team_id
+        task.close_note = source.close_note
+        task.online_at = source.online_at if source.status == TaskStatus.online else None
+        task.closed_at = source.closed_at if source.status == TaskStatus.closed else None
+        task.status_locked = source.status_locked
+        db.add(task)
+        db.flush()
+        # 同一测试点在新任务下有独立的执行状态和执行记录。
+        db.execute(insert(ChecklistItem).from_select(
+            ["task_id", "project_id", "test_case_id"],
+            select(literal(task.id), literal(task.project_id), ChecklistItem.test_case_id)
+            .where(ChecklistItem.task_id == source.id)
+        ))
+        if task.assigned_to is not None:
+            task.assignment_revision = 1
+            queue_assignment(db, task, user)
+            notify_ids.append(task.id)
+        created_ids.append(task.id)
+        if source.feature_html_name:
+            db.expire(source, ["feature_html"])
+    db.commit()
+    if background_tasks is not None:
+        for task_id in notify_ids:
+            background_tasks.add_task(dispatch_assignment_notices, task_id)
+    return ok({"created_ids": created_ids})
+
+
 @router.post("/copy")
 def copy_yesterday(
     project_id: int = Query(...),
@@ -369,23 +435,7 @@ def copy_yesterday(
         key = f"copy:{project_id}:{s.id}:{target_date.isoformat()}"
         if not claim_task_source(db, key, copy_source_id=s.id):
             continue
-        t = Task(
-            project_id=s.project_id,
-            assigned_by=user.id,
-            assigned_to=s.assigned_to,
-            title=s.title,
-            description=s.description,
-            module=s.module,
-            requirement_url=s.requirement_url,
-            developer=s.developer,
-            priority=s.priority,
-            assigned_date=target_date,
-            status=TaskStatus.pending,
-            **{field: getattr(s, field) for field in TaskLedgerFields.model_fields},
-        )
-        if s.feature_html_name:
-            t.feature_html_name, t.feature_html_hash, t.feature_html = s.feature_html_name, s.feature_html_hash, s.feature_html
-        _set_assignees(t, s.assigned_to_ids)
+        t = _copy_task(s, user.id, target_date, TaskStatus.pending)
         db.add(t)
         created += 1
     db.commit()

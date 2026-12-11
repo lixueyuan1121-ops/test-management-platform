@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -6,6 +7,10 @@ from pydantic import BaseModel, Field, field_validator
 class TaskSelection(BaseModel):
     project_id: int
     task_ids: list[int] = Field(min_length=1, max_length=5000)
+
+
+class DuplicateTasks(TaskSelection):
+    request_id: UUID
 
 
 class DigestGenerate(TaskSelection):

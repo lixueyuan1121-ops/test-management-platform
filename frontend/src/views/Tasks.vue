@@ -34,7 +34,7 @@
           <span v-if="selectedTasks.length">已选 {{ selectedTasks.length }} 项 <el-button link @click="taskTable?.clearSelection()">清除选择</el-button></span>
           <div class="ledger-actions">
             <el-button v-if="canManage" size="small" :disabled="!actionTasks.length || loading" @click="openDigest(false)">编写日报{{ selectedTasks.length ? '（已选）' : '（筛选结果）' }}</el-button>
-            <el-button v-if="canManage" size="small" :disabled="!selectedTasks.length || loading" :loading="copyingRequirements" title="复制勾选项的功能/需求，每项一行" @click="copySelectedRequirements">复制</el-button>
+            <el-button v-if="canManage" size="small" :disabled="!selectedTasks.length || loading" :loading="duplicating" title="将每条勾选的任务复制为一条独立的新任务" @click="duplicateSelected">复制为新任务</el-button>
             <el-button size="small" :disabled="!pid" @click="openDigest(true)">历史日报</el-button>
             <el-button v-if="canManage" size="small" :disabled="!releasableTasks.length || loading" @click="releaseRows = [...releasableTasks]; releaseVisible = true">填写发版记录（{{ releasableTasks.length }}）</el-button>
           </div>
@@ -284,7 +284,7 @@ import '@/styles/workspace-overlays.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { useAppStore } from '@/store/app'
-import { listMembers, listTasks, listTaskVersions, createTask, updateTask, deleteTask, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
+import { listMembers, listTasks, listTaskVersions, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
 import { ArrowDown, InfoFilled } from '@element-plus/icons-vue'
 
@@ -347,37 +347,30 @@ const hiddenEditVersions = computed(() => new Set([
   ...versionOptions.value.filter(option => option.archived).map(option => option.version),
 ]))
 const selectedTasks = computed(() => filteredTasks.value.filter(t => selection.value.some(s => s.id === t.id)))
-const copyingRequirements = ref(false)
-async function copySelectedRequirements() {
-  const rows = selectedTasks.value
-  if (!rows.length || loading.value || copyingRequirements.value) return
-  const text = rows.map(row => row.title || row.description || '—').join('\n')
-  copyingRequirements.value = true
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-    } else {
-      // HTTP deployments may not expose the Clipboard API.
-      const previousFocus = document.activeElement
-      const input = document.createElement('textarea')
-      input.value = text
-      input.readOnly = true
-      input.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
-      document.body.appendChild(input)
-      try {
-        input.select()
-        if (!document.execCommand('copy')) throw new Error('Copy unavailable')
-      } finally {
-        input.remove()
-        previousFocus?.focus({ preventScroll: true })
-      }
-    }
-    ElMessage.success(`已复制 ${rows.length} 项功能/需求`)
-  } catch {
-    ElMessage.error('复制失败，请检查浏览器剪贴板权限后重试')
-  } finally {
-    copyingRequirements.value = false
+const duplicating = ref(false)
+let copyRequest
+async function duplicateSelected() {
+  if (!selectedTasks.value.length || loading.value || duplicating.value) return
+  const projectId = pid.value
+  const ids = selectedTasks.value.map(row => row.id).sort((a, b) => a - b)
+  const selectionKey = [projectId, ...ids].join('/')
+  // 保留请求标识供超时后重试；一次成功后再次点击可有意再建一份。
+  if (copyRequest?.selectionKey !== selectionKey) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    const requestId = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+    copyRequest = { selectionKey, requestId }
   }
+  duplicating.value = true
+  try {
+    const { created_ids } = await duplicateTasks({
+      project_id: projectId, task_ids: ids, request_id: copyRequest.requestId,
+    })
+    copyRequest = null
+    const message = created_ids.length === 1 ? `已新建任务 #${created_ids[0]}` : `已完成 ${ids.length} 条任务的复制`
+    ElMessage.success(message)
+    if (pid.value === projectId) await load()
+  } catch { /* 请求拦截器提示失败，保留当前勾选供重试。 */ }
+  finally { duplicating.value = false }
 }
 const actionTasks = computed(() => selectedTasks.value.length ? selectedTasks.value : filteredTasks.value)
 const appProductRelease = computed(() => projects.value.find(p => p.id === pid.value)?.name?.replace(/\s+/g, '').toLowerCase() === '纳米workapp端')

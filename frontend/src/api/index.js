@@ -27,6 +27,7 @@ export const listTaskVersions = (project_id, withArchiveStatus = false) => http.
 export const createTask = (data) => http.post('/tasks', data)
 export const updateTask = (id, data) => http.patch(`/tasks/${id}`, data)
 export const deleteTask = (id) => http.delete(`/tasks/${id}`)
+export const duplicateTasks = data => http.post('/tasks/duplicate', data)
 export const copyYesterday = (project_id, target_date) => http.post('/tasks/copy', null, { params: { project_id, target_date } })
 
 export const listReports = (project_id, date) => http.get('/daily-reports', { params: { project_id, date } })
