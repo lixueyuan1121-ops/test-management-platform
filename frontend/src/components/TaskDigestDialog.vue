@@ -94,7 +94,7 @@ const officialUrl = computed(() => {
 const platformUrl = computed(() => currentPublication.value && /^\/s\/[A-Za-z0-9_-]{16}$/.test(draft.public_short_path || '')
   ? new URL(draft.public_short_path, window.location.origin).href : '')
 const workShareUrl = computed(() => currentPublication.value && draft.share_hosting === 'nami' &&
-  draft.share_link_type === 'work_share' && /^https:\/\/[pt][0-9a-f]{20}\.work\.n\.cn\/?$/.test(draft.share_path)
+  draft.share_link_type === 'work_share' && /^https:\/\/work\.n\.cn\/sharefile\/[pt][0-9a-f]{20}$/.test(draft.share_path)
   ? draft.share_path : '')
 const shareUrl = computed(() => workShareUrl.value || officialUrl.value || platformUrl.value ||
   (currentPublication.value && draft.share_link_type === 'short' ? draft.share_path : ''))

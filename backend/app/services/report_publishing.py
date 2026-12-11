@@ -65,12 +65,11 @@ def publish_digest_html(html, existing_url, verified_direct=None):
                     pass
             return checkpoint, 'nami_pending', None
     try:
-        if nami_file_share.is_work_share_url(existing_url) and direct == verified_direct:
-            share = existing_url
-        elif settings.NAMI_DEPLOY_ENABLED:
+        share = nami_file_share.canonical_work_share_url(existing_url) if direct == verified_direct else None
+        if not share:
+            if not settings.NAMI_DEPLOY_ENABLED:
+                return direct, 'nami_direct', direct
             share = nami_file_share.create_share(direct)
-        else:
-            return direct, 'nami_direct', direct
         nami_file_share.verify_share(share, direct)
         return share, 'nami', direct
     except nami_deploy.NamiDeployError as exc:

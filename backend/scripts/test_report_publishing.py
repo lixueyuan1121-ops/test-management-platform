@@ -75,7 +75,7 @@ class ReportPublishingTests(unittest.TestCase):
 
 class DigestPublicationTests(unittest.TestCase):
     direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/report/index.html'
-    share = 'https://p0123456789abcdef0123.work.n.cn'
+    share = 'https://work.n.cn/sharefile/p0123456789abcdef0123'
 
     def test_existing_verified_upload_uses_file_share_api_without_reupload(self):
         nd = service.nami_deploy
@@ -86,8 +86,11 @@ class DigestPublicationTests(unittest.TestCase):
             self.assertEqual(result, (self.share, 'nami', self.direct))
             again = service.publish_digest_html('HTML', self.share, self.direct)
             self.assertEqual(again, result)
+            legacy = service.publish_digest_html('HTML', 'https://p0123456789abcdef0123.work.n.cn/', self.direct)
+            self.assertEqual(legacy, result)
+            verify.assert_called_with(self.share, self.direct)
             create.assert_called_once_with(self.direct)
-            self.assertEqual(verify.call_count, 2)
+            self.assertEqual(verify.call_count, 3)
             upload.assert_not_called()
 
     def test_unavailable_share_keeps_verified_direct_without_claiming_shortlink_success(self):
@@ -151,6 +154,7 @@ class NamiFileShareTests(unittest.TestCase):
             self.assertEqual(lookup.kwargs['json']['share_id'], self.share_id)
             self.assertNotIn('Cookie', lookup.kwargs['headers'])
             self.assertFalse(create.kwargs['allow_redirects'])
+            self.assertEqual(get.call_args.args, (self.share,))
             self.assertFalse(get.call_args.kwargs['allow_redirects'])
 
     def test_invalid_disabled_or_expired_ids_are_never_advertised(self):

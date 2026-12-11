@@ -224,7 +224,7 @@ class LedgerTests(unittest.TestCase):
 
         task = self.task()
         draft = dict(project_id=1, task_ids=[task['id']], report_date=self.today, title='日报', content='项目正文')
-        url = 'https://p0123456789abcdef0123.work.n.cn'
+        url = 'https://work.n.cn/sharefile/p0123456789abcdef0123'
         direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/abc/index.html'
         with (patch('app.services.report_publishing.publish_html', return_value={'url': direct}) as upload,
               patch.object(nd, 'verify_public_html', side_effect=[nd.NamiDeployError('unavailable'), None, None, None, None]),
@@ -244,6 +244,10 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(history['share_path'], direct)
             upgraded = self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']
             self.assertEqual((upgraded['share_path'], upgraded['share_link_type']), (url, 'work_share'))
+            self.db.query(TaskDigestDeployment).one().url = 'https://p0123456789abcdef0123.work.n.cn'
+            self.db.commit()
+            history = self.client.get('/api/task-ledger/digests', params={'project_id': 1}).json()['data']
+            self.assertEqual(history[0]['share_path'], url)
             self.assertEqual(self.client.post('/api/task-ledger/digests/publish', json=result).json()['data']['share_path'], url)
             self.assertEqual(upgraded['verified_direct_url'], direct)
             # Once accepted, a short link can become unavailable later. No second upload.

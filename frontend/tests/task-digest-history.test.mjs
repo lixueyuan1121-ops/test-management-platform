@@ -105,7 +105,7 @@ test('copy uses the verified official HTML URL even with both kinds of short lin
 
 test('Work file share is primary on publish and restore and can be copied while a manual is pending', async () => {
   const view = dialog('admin')
-  const share = 'https://p0123456789abcdef0123.work.n.cn'
+  const share = 'https://work.n.cn/sharefile/p0123456789abcdef0123'
   const row = { ...report, share_hosting: 'nami', share_link_type: 'work_share', share_path: share,
     verified_direct_url: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
     public_short_path: '/s/Abcd1234efgh5678', manual_status: 'pending' }
@@ -122,7 +122,7 @@ test('Work file share is primary on publish and restore and can be copied while 
 })
 
 test('copy release content uses the rewritten edition and keeps the correct share link', async () => {
-  const url = 'https://p0123456789abcdef0123.work.n.cn'
+  const url = 'https://work.n.cn/sharefile/p0123456789abcdef0123'
   const published = { ...report, share_hosting: 'nami', share_link_type: 'work_share',
     share_path: url, project_html_path: '/d/Abcd1234efgh5678',
     content: '## 1.0 版本更新说明\n1. **导出筛选态**\n   仅导出所选月份。' }

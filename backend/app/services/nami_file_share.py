@@ -7,11 +7,17 @@ from app.services import nami_deploy as nd
 
 _API = 'https://api.so.n.cn'
 _ID = re.compile(r'[pt][0-9a-f]{20}')
-_SHARE_URL = re.compile(r'https://([pt][0-9a-f]{20})\.work\.n\.cn/?')
+_SHARE_PREFIX = 'https://work.n.cn/sharefile/'
+_SHARE_URL = re.compile(re.escape(_SHARE_PREFIX) + f'({_ID.pattern})/?')
+_LEGACY_SHARE_URL = re.compile(rf'https://({_ID.pattern})\.work\.n\.cn/?')
 
 
-def is_work_share_url(url):
-    return isinstance(url, str) and bool(_SHARE_URL.fullmatch(url))
+def canonical_work_share_url(url):
+    if isinstance(url, str):
+        match = _SHARE_URL.fullmatch(url) or _LEGACY_SHARE_URL.fullmatch(url)
+        if match:
+            return _SHARE_PREFIX + match[1]
+    return None
 
 
 def _post(path, payload, *, authenticated=False):
@@ -51,7 +57,7 @@ def create_share(direct):
     if (row.get('id') != 1 or row.get('type') != 's3' or row.get('status', 1) != 1 or row.get('expired_time', 0) != 0
             or row.get('is_expired') or not isinstance(share_id, str) or not _ID.fullmatch(share_id)):
         raise nd.NamiDeployError('分享接口未返回有效的日报 share_id')
-    return f'https://{share_id}.work.n.cn'
+    return _SHARE_PREFIX + share_id
 
 
 def verify_share(url, direct):

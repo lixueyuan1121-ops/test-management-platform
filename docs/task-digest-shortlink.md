@@ -1,6 +1,6 @@
 # 日报 HTML 短链发布与恢复
 
-发布任务日报时，平台将当前快照的 HTML 上传到官方托管，使用服务端已有的纳米登录态调用 `POST /api/yp/share/gen`。请求分享上传后的 `index.html`（`type=s3`、`expire_seconds=0`），用返回的 `share_id` 拼成 `https://<share_id>.work.n.cn`。
+发布任务日报时，平台将当前快照的 HTML 上传到官方托管，使用服务端已有的纳米登录态调用 `POST /api/yp/share/gen`。请求分享上传后的 `index.html`（`type=s3`、`expire_seconds=0`），用返回的 `share_id` 拼成 `https://work.n.cn/sharefile/<share_id>`。
 
 ## 发布行为
 
