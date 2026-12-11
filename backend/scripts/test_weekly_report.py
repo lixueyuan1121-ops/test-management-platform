@@ -1,5 +1,6 @@
 """Regression coverage for team attribution, publication and the private entry point."""
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -67,15 +68,16 @@ class WeeklyTests(TestCase):
                                       content="跨端同步 <script>alert(1)</script>", req_count=2))
         self.db.commit()
         report = self.collect()
-        people = {p.name: p for p in report.people}
+        desktop = next(p for p in report.projects if p.id == 1)
+        people = {p.name: p for p in desktop.people.values()}
         self.assertEqual((people["李"].assigned, people["李"].weekly_tasks, people["李"].ongoing), (1, 2, 2))
         self.assertEqual((people["lixueyuan"].assigned, people["lixueyuan"].hours), (1, 2.5))
         self.assertEqual((people["李"].hours, people["周"].weekly_tasks), (0, 0))
-        self.assertEqual(sum(report.assigned_by_day.values()), 1)
+        self.assertEqual(sum(desktop.assigned_by_day.values()), 1)
         result = render_week(report)
-        for phrase in ["2 项任务", "1 项上线", "移动端 2.4", "发版阻塞", "修复签名后回归"]:
+        for phrase in ["移动端｜", "发布了 2.4", "PC 端｜", "发版阻塞", "修复签名后回归"]:
             self.assertIn(phrase, result["summary"])
-        for phrase in ["小头像已验证", "跨周待跟进", "2.5 小时", "&lt;script&gt;"]:
+        for phrase in ["2 项任务有更新", "本周上线", "小头像已验证", "跨周待跟进", "2.5 小时", "&lt;script&gt;"]:
             self.assertIn(phrase, result["html"])
         for phrase in ["<script>", "上周结束", "明日安排", "预定版本", "过期版本"]:
             self.assertNotIn(phrase, result["html"])
@@ -93,7 +95,8 @@ class WeeklyTests(TestCase):
         project = next(p for p in report.projects if p.name == "桌面端")
         self.assertEqual(project.eval_runs, 1)
         self.assertEqual(project.evaluations["多轮对话"], {"running": 1, "judged": 1})
-        self.assertIn("团队还下发了 1 次对话测评", render_week(report)["summary"])
+        self.assertIn("多轮对话", render_week(report)["summary"])
+        self.assertIn("下发测评 1 次", render_week(report)["html"])
 
     def request(self, user):
         app = FastAPI()
@@ -146,7 +149,64 @@ class WeeklyTests(TestCase):
         self.assertIn("项目已归档", result["html"])
         self.assertNotIn("旧卡点", result["html"])
 
+    def test_platforms_modules_and_cross_project_member_work(self):
+        # Explicit metadata takes precedence over a legacy project name.
+        self.db.get(Project, 1).name = "桌面端兼容专项"
+        self.db.get(Project, 1).platform_type = "app"
+        self.db.get(Project, 2).name = "工作台 PC端"
+        first = self.task("验证相册上传", MONDAY, "testing", START, module="附件", progress_note="相册选择已验证")
+        second = self.task("验证批量下载", MONDAY, "ready_online", START, module="文件传输")
+        second.project_id = 2
+        for pid, task, hours in [(1, first, 2.5), (2, second, 4)]:
+            self.db.add(DailyReport(project_id=pid, task_id=task.id, user_id=1, report_date=MONDAY, workload_hours=hours))
+        self.db.commit()
+        result = self.collect()
+        by_id = {p.id: p for p in result.projects}
+        self.assertEqual((by_id[1].platform, by_id[2].platform), ("app", "pc"))
+        self.assertEqual([(by_id[i].people[1].weekly_tasks, by_id[i].people[1].hours) for i in (1, 2)],
+                         [(1, 2.5), (1, 4)])
+        page = render_week(result)["html"]
+        mobile, pc = page.split('<section class="attribution-region" id="platform-pc"')
+        mobile = mobile.split('<section class="attribution-region" id="platform-app"')[1]
+        self.assertIn("相册选择已验证", mobile)
+        self.assertIn("登记 2.5 小时", mobile)
+        self.assertNotIn("验证批量下载", mobile)
+        self.assertIn("文件传输", pc)
+        self.assertIn("登记 4", pc)
+        self.assertNotIn("验证相册上传", pc)
+        self.assertIn((Path(__file__).resolve().parents[1] / "skill_adapters/feature_report.css").read_text(), page)
+
+    def test_disabled_people_cannot_reenter_from_history_or_responsibility_fields(self):
+        self.other.name = "离职成员"
+        self.other.status = "disabled"
+        shared = self.task("扫码登录", MONDAY, "blocked", START, module="登录",
+                           next_action="复验扫码", action_owner="离职成员、客户端组")
+        shared.assignees = [TaskAssignee(user_id=2)]
+        self.db.add(DailyReport(project_id=1, task_id=shared.id, user_id=2, report_date=MONDAY,
+                                workload_hours=7, summary="登录页可以打开"))
+        self.db.add(EvalRun(project_id=1, enqueued_by=2, status="done", created_at=START, updated_at=START))
+        self.db.commit()
+        report = self.collect()
+        desktop = next(p for p in report.projects if p.id == 1)
+        self.assertNotIn(2, desktop.people)
+        self.assertEqual(desktop.people[1].hours, 0)
+        self.assertEqual((desktop.eval_runs, desktop.tasks[0].owners), (1, "李"))
+        result = render_week(report)
+        for value in (result["html"], result["summary"]):
+            self.assertNotIn("离职成员", value)
+            self.assertIn("客户端组", value)
+        self.assertIn("登录页可以打开", result["html"])
+        self.assertNotIn("登记 7", result["html"])
+
+    def test_unclassified_projects_have_their_own_section(self):
+        self.db.get(Project, 2).name = "移动端与桌面端联调"
+        self.db.commit()
+        result = render_week(self.collect())
+        self.assertIn('id="platform-other"', result["html"])
+        self.assertNotIn('id="platform-app"', result["html"])
+        self.assertIn("未分类项目｜", result["summary"])
+
     def test_empty_week(self):
         result = render_week(self.collect())
         self.assertIn("本周暂无发版记录", result["summary"])
-        self.assertIn("暂无需要跟进的项目", result["html"])
+        self.assertIn("本周暂无个人工作记录", result["html"])

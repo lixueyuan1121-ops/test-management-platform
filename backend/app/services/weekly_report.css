@@ -1,31 +1,37 @@
-* { box-sizing: border-box }
-body { margin: 0; background: #f2f5f5; color: #203438; font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere }
-main { max-width: 880px; margin: auto; padding: 32px 20px }
-header, section { margin-bottom: 20px; padding: clamp(20px, 4vw, 38px); border: 1px solid #d9e2df; border-radius: 14px; background: white }
-header { background: #163c40; color: #fff }
-header time { color: #abdcd1; font-size: 14px; font-variant-numeric: tabular-nums }
-h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; margin: .45em 0 .65em }
-h2 { font-size: 23px; margin: 0 0 14px }
-h3 { margin: 24px 0 4px; color: #17594f }
-h4, figcaption { font-size: 15px; margin: 18px 0 8px; font-weight: 650 }
-p { margin: 7px 0; white-space: pre-line }
-small { display: block; color: #526a6c }
-details { margin: 12px 0 }
-summary { color: #235e55; cursor: pointer; font-weight: 650 }
-ul { margin: 0; padding: 0; list-style: none }
-li { padding: 14px 0; border-top: 1px solid #d9e2df }
-li strong { display: block; white-space: pre-line }
-.releases li, .day { display: flex; align-items: baseline; gap: 14px }
-.releases time { color: #17675b; font-weight: bold }
-.state { display: block; color: #24635c; font-size: 13px; font-weight: 650 }
-.scroll { max-width: 100%; overflow-x: auto }
-table { border-collapse: collapse; width: 100%; font-size: 14px; white-space: nowrap }
-th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #d9e2df }
-th { background: #eef5f2 }
-figure { margin: 22px 0 0 }
-.day { align-items: center; font-size: 14px; color: #425d60 }
-.day b { min-width: 4em }
-.track { flex: 1; background: #e6efed; height: 8px; border-radius: 4px; overflow: hidden }
-.track i { display: block; background: #287a70; height: 100% }
-@media(max-width: 600px) { main { padding: 10px } section, header { padding: 18px } }
-@media print { body, header { background: white; color: black } header time { color: #345 } main { max-width: none; padding: 0 } li, tr { break-inside: avoid } }
+/* Weekly-only layout, layered on the daily and evaluation reports' shared stylesheet. */
+.weekly { overflow-wrap: anywhere }
+.weekly .report-header { padding-bottom: 20px }
+.weekly .eyebrow { font-variant-numeric: tabular-nums; letter-spacing: .09em }
+.weekly #overview h2 { font-size: 19px; margin-bottom: 12px }
+.weekly .lead { display: grid; grid-template-columns: 6em 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid #edf0f3 }
+.weekly .lead a { color: #315f8b; font-size: 14px; font-weight: 600; text-decoration: none }
+.weekly .lead dl, .weekly .lead dd { margin: 0 }
+.weekly .lead dl > div + div { margin-top: 10px }
+.weekly .lead dt { color: #646d79; font-size: 12px; font-weight: 600; line-height: 1.6; margin-bottom: 2px }
+.weekly .lead dd { font-size: 16px; line-height: 1.8 }
+.weekly .region-title { font-size: 23px; color: #26313d; font-weight: 650 }
+.weekly .version-content h4 { font-size: 16px; margin-bottom: 12px }
+.weekly .module { padding: 12px 0; border-bottom: 1px solid #edf0f3 }
+.weekly .module h5 { font-size: 15px }
+.weekly .paragraph { margin: 8px 0 }
+.weekly details { margin: 8px 0 }
+.weekly summary { cursor: pointer; width: fit-content; color: #315f8b; font-size: 13px }
+.weekly summary:focus-visible { outline: 2px solid #315f8b; outline-offset: 2px }
+.weekly ul { padding: 0; margin: 0; list-style: none }
+.weekly .records li, .weekly .people li, .weekly .release-list li { padding: 10px 0; border-bottom: 1px solid #edf0f3 }
+.weekly .records li:last-child, .weekly .people li:last-child, .weekly .release-list li:last-child { border-bottom: none }
+.weekly .records p, .weekly .release-list p { white-space: pre-line; font-size: 15px }
+.weekly .records { margin: 8px 0 10px 14px }
+.weekly .meta, .weekly .release-meta { color: #646d79; font-size: 13px }
+.weekly .release-meta { display: inline-block; margin-left: 10px }
+.weekly .people li, .weekly .release-list li { display: grid; grid-template-columns: minmax(60px, 16%) minmax(0, 1fr); gap: 12px }
+.weekly .release-list time, .weekly .trend { color: #646d79; font-variant-numeric: tabular-nums; font-size: 14px }
+.weekly .trend li { display: grid; grid-template-columns: 4em minmax(0, 12em) auto; align-items: center; gap: 8px }
+.weekly meter { width: 100% }
+@media (max-width: 640px) {
+  .weekly .lead { display: block }
+  .weekly .lead a, .weekly summary { display: inline-flex; align-items: center; min-height: 44px }
+  .weekly summary { display: list-item; align-content: center }
+  .weekly .people li { grid-template-columns: 1fr; gap: 2px }
+  .weekly .region-title { font-size: 20px }
+}
