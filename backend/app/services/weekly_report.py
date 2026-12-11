@@ -3,7 +3,6 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
 
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
@@ -21,7 +20,6 @@ class PersonWork:
     assigned: int = 0
     ongoing: int = 0
     eval_runs: int = 0
-    hours: Decimal = Decimal(0)
     reports: int = 0
     focus_areas: list[str] = field(default_factory=list)
 
@@ -102,7 +100,6 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
         reports[row.task_id].append(row)
         if status == UserStatus.active:
             person = projects[row.project_id].people.setdefault(row.user_id, PersonWork(name=name))
-            person.hours += row.workload_hours or 0
             person.reports += 1
 
     for release in db.query(ReleaseRecord).filter(ReleaseRecord.project_id.in_(project_ids),

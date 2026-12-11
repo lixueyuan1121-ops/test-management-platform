@@ -127,19 +127,15 @@ WORKLOAD_METRICS = (
     ("weekly_tasks", "本周跟进", "项"),
     ("ongoing", "当前待跟进", "项"),
     ("eval_runs", "新下发测评", "次"),
-    ("hours", "登记工时", "小时"),
 )
 
 
 def chart_cell(person, key, label, unit, peak):
     value = getattr(person, key)
-    recorded = key != "hours" or person.reports > 0
-    number = int(value) if value == int(value) else value
-    value_text = f"{number} {unit}" if recorded else "未填报"
-    width = f"{value / peak:.2%}" if peak and recorded else "0%"
+    width = f"{value / peak:.2%}" if peak else "0%"
     note = f'<small>新分配 {person.assigned} 项</small>' if key == "weekly_tasks" and person.assigned else ""
     return (f'<td class="metric {key}"><span class="metric-label" aria-hidden="true">{label}</span>'
-            f'<span class="reading">{value_text}</span><span class="bar-track" aria-hidden="true">'
+            f'<span class="reading">{value} {unit}</span><span class="bar-track" aria-hidden="true">'
             f'<i style="width:{width}"></i></span>{note}</td>')
 
 
@@ -227,6 +223,6 @@ def render_week(report):
 <title>{title} · {period}</title><style>{style}</style></head><body><main class="wrap weekly">
 <header class="report-header"><time class="eyebrow">{period} · 北京时间</time><h1>{title}</h1></header>
 <section id="overview" aria-labelledby="brief-title"><h2 id="brief-title">本周要点</h2>{overview}</section>
-{''.join(sections)}<footer>统计范围为本周一至报告日。多人协作的任务在项目内计一次，个人工作量按参与人分别计算，工时按日报填报人归属。</footer>
+{''.join(sections)}<footer>统计范围为本周一至报告日。多人协作的任务在项目内计一次，个人工作量按参与人分别计算。</footer>
 </main></body></html>"""
     return {"title": f"{title}（{period}）", "summary": summary, "html": html}

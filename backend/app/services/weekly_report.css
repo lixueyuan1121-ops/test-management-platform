@@ -37,7 +37,6 @@
 .workload-chart .metric { --bar: #497ba4; }
 .workload-chart .ongoing { --bar: #b88034 }
 .workload-chart .eval_runs { --bar: #7969a1 }
-.workload-chart .hours { --bar: #398278 }
 .workload-chart .metric-label { display: none }
 .workload-chart .reading { color: #34404c; font-size: 14px; font-weight: 600 }
 .workload-chart .bar-track { display: block; height: 8px; margin-top: 5px; background: #e9edf1; border-radius: 2px; overflow: hidden }
@@ -53,7 +52,7 @@
   .weekly .region-title { font-size: 20px }
   .workload-chart table, .workload-chart tbody { display: block }
   .workload-chart thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .workload-chart tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; padding: 15px 0 }
+  .workload-chart tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 15px 0 }
   .workload-chart tbody th, .workload-chart td { padding: 0 }
   .workload-chart tbody th { grid-column: 1 / -1; font-size: 16px }
   .workload-chart tbody th small { display: inline; margin-left: 10px }

@@ -71,15 +71,15 @@ class WeeklyTests(TestCase):
         desktop = next(p for p in report.projects if p.id == 1)
         people = {p.name: p for p in desktop.people.values()}
         self.assertEqual((people["李"].assigned, people["李"].weekly_tasks, people["李"].ongoing), (1, 2, 2))
-        self.assertEqual((people["lixueyuan"].assigned, people["lixueyuan"].hours), (1, 2.5))
-        self.assertEqual((people["李"].hours, people["周"].weekly_tasks), (0, 0))
+        self.assertEqual((people["lixueyuan"].assigned, people["lixueyuan"].reports), (1, 1))
+        self.assertEqual((people["李"].reports, people["周"].weekly_tasks), (0, 0))
         self.assertEqual(sum(desktop.assigned_by_day.values()), 1)
         result = render_week(report)
         for phrase in ["移动端｜", "发布了 2.4", "PC 端｜", "发版阻塞", "修复签名后回归"]:
             self.assertIn(phrase, result["summary"])
-        for phrase in ["2 项任务有更新", "本周上线", "2.5 小时", "&lt;script&gt;"]:
+        for phrase in ["2 项任务有更新", "本周上线", "&lt;script&gt;"]:
             self.assertIn(phrase, result["html"])
-        for phrase in ["业务模块进展", "项任务记录", "小头像已验证", "<script>", "上周结束", "明日安排", "预定版本", "过期版本"]:
+        for phrase in ["工时", "2.5 小时", "业务模块进展", "项任务记录", "小头像已验证", "<script>", "上周结束", "明日安排", "预定版本", "过期版本"]:
             self.assertNotIn(phrase, result["html"])
 
     def test_monday_midnight_db_timezone_and_evaluations(self):
@@ -165,16 +165,16 @@ class WeeklyTests(TestCase):
         result = self.collect()
         by_id = {p.id: p for p in result.projects}
         self.assertEqual((by_id[1].platform, by_id[2].platform), ("app", "pc"))
-        self.assertEqual([(by_id[i].people[1].weekly_tasks, by_id[i].people[1].hours) for i in (1, 2)],
-                         [(1, 2.5), (1, 4)])
+        self.assertEqual([(by_id[i].people[1].weekly_tasks, by_id[i].people[1].reports) for i in (1, 2)],
+                         [(1, 1), (1, 1)])
         page = render_week(result)["html"]
         mobile, pc = page.split('<section class="attribution-region" id="platform-pc"')
         mobile = mobile.split('<section class="attribution-region" id="platform-app"')[1]
         self.assertIn("附件", mobile)
-        self.assertIn("2.5 小时", mobile)
+        self.assertNotIn("2.5 小时", mobile)
         self.assertNotIn("验证批量下载", mobile)
         self.assertIn("文件传输", pc)
-        self.assertIn("4 小时", pc)
+        self.assertNotIn("4 小时", pc)
         self.assertNotIn("2.5 小时", pc)
         self.assertNotIn("验证相册上传", pc)
         self.assertIn((Path(__file__).resolve().parents[1] / "skill_adapters/feature_report.css").read_text(), page)
@@ -192,7 +192,7 @@ class WeeklyTests(TestCase):
         report = self.collect()
         desktop = next(p for p in report.projects if p.id == 1)
         self.assertNotIn(2, desktop.people)
-        self.assertEqual(desktop.people[1].hours, 0)
+        self.assertEqual(desktop.people[1].reports, 0)
         self.assertEqual(desktop.evaluation_states, {"done": 1})
         self.assertEqual(desktop.people[1].weekly_tasks, 1)
         result = render_week(report)
@@ -202,7 +202,7 @@ class WeeklyTests(TestCase):
         self.assertIn("登录页可以打开", result["html"])
         self.assertNotIn("7 小时", result["html"])
 
-    def test_chart_scales_within_each_metric_and_distinguishes_missing_hours(self):
+    def test_chart_scales_three_metrics_without_hours(self):
         a = self.task("共享任务", MONDAY, "testing", START, module="账号")
         a.assignees = [TaskAssignee(user_id=2)]
         b = self.task("另一项任务", MONDAY, "testing", START)
@@ -211,11 +211,14 @@ class WeeklyTests(TestCase):
         page = render_week(self.collect())["html"]
         self.assertIn('aria-label="桌面端成员工作量条形图"', page)
         table = page.split('aria-label="桌面端成员工作量条形图">')[1].split("</table>")[0]
-        for member, fill, hours in [("李", "100.00%", "0 小时"), ("lixueyuan", "50.00%", "未填报")]:
+        for member, fill in [("李", "100.00%"), ("lixueyuan", "50.00%")]:
             row = table.split(f'<th scope="row">{member}<small>')[1].split("</tr>")[0]
             task_cell = row.split('<td class="metric weekly_tasks">')[1].split("</td>")[0]
             self.assertIn(f'width:{fill}', task_cell)
-            self.assertIn(hours, row)
+            self.assertEqual(row.count('<td class="metric '), 3)
+        self.assertNotIn("未填报", table)
+        self.assertNotIn("小时", table)
+        self.assertNotIn("工时", page)
         self.assertNotIn("周<small>", table)
 
     def test_evaluation_brief_combines_cases_and_handles_exceptions(self):
