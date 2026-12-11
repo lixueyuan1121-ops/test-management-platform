@@ -218,7 +218,7 @@ def render_week(report):
     summary = "\n".join(summary_lines) or empty
     overview = "".join(leads) or f'<p class="paragraph">{empty}</p>'
     style = SHARED_STYLE.read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("weekly_report.css").read_text(encoding="utf-8")
-    title = "团队工作周报"
+    title = "纳米 Work测试团队工作周报"
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>{title} · {period}</title><style>{style}</style></head><body><main class="wrap weekly">
