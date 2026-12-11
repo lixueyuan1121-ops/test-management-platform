@@ -141,7 +141,7 @@
           </template>
         </el-table-column>
         <el-table-column label="风险等级" width="135"><template #default="{row}"><el-tag v-if="row.risk_level" :type="RISK_META[row.risk_level]?.type" size="small">{{ RISK_META[row.risk_level]?.label }}</el-tag><span v-else class="cl-hint">未评估</span></template></el-table-column>
-        <el-table-column prop="target_version" label="归属版本" width="150" show-overflow-tooltip><template #default="{row}">{{ row.target_version || '—' }}<el-tag v-if="row.release_record_id" size="small" type="success">已归档</el-tag></template></el-table-column>
+        <el-table-column prop="target_version" label="归属版本" width="150" show-overflow-tooltip><template #default="{row}">{{ row.target_version || '—' }}<el-tag v-if="row.release_record_id" size="small" type="success">已归档</el-tag><el-tag v-for="link in row.product_releases" :key="link.release_id" size="small" type="success">{{ link.product }} 已归档</el-tag></template></el-table-column>
         <el-table-column prop="progress_note" label="当前卡点/进度" min-width="230" show-overflow-tooltip />
         <el-table-column prop="expected_completion" label="预计完成" width="115" />
         <el-table-column prop="next_action" label="下一步动作" min-width="200" show-overflow-tooltip />
@@ -250,7 +250,7 @@
           <el-link v-if="detail.row.requirement_url" :href="detail.row.requirement_url" target="_blank" type="primary" :underline="false">{{ detail.row.requirement_url }}</el-link>
           <span v-else>—</span>
         </p>
-        <p class="d-row"><span class="d-k">归属版本</span>{{ detail.row.target_version || '—' }}<el-tag v-if="detail.row.release_record_id" size="small">发版记录 #{{ detail.row.release_record_id }}</el-tag></p>
+        <p class="d-row"><span class="d-k">归属版本</span>{{ detail.row.target_version || '—' }}<el-tag v-if="detail.row.release_record_id" size="small">发版记录 #{{ detail.row.release_record_id }}</el-tag><el-tag v-for="link in detail.row.product_releases" :key="link.release_id" size="small">{{ link.product }} #{{ link.release_id }}</el-tag></p>
         <p class="d-row"><span class="d-k">风险等级</span>{{ RISK_META[detail.row.risk_level]?.label || '未评估' }}</p>
         <p class="d-row"><span class="d-k">预计完成</span>{{ detail.row.expected_completion || '—' }}</p>
         <p class="d-row"><span class="d-k">动作负责人</span>{{ detail.row.action_owner || '—' }}</p>
@@ -266,7 +266,8 @@
       </div>
     </el-drawer>
     <TaskDigestDialog v-if="digestContext" :context="digestContext" @close="digestContext = null" />
-    <TaskReleaseDialog v-if="releaseVisible" :rows="releaseRows" :project-id="pid" :platform="projects.find(p => p.id === pid)?.platform_type" @close="releaseVisible = false" @saved="releaseVisible = false; load()" />
+    <AppTaskReleaseDialog v-if="releaseVisible && appProductRelease" :rows="releaseRows" :project-id="pid" @close="releaseVisible = false" @saved="releaseVisible = false; load()" />
+    <TaskReleaseDialog v-else-if="releaseVisible" :rows="releaseRows" :project-id="pid" :platform="projects.find(p => p.id === pid)?.platform_type" @close="releaseVisible = false" @saved="releaseVisible = false; load()" />
   </div>
 </template>
 
@@ -275,6 +276,7 @@ import { useRoute } from 'vue-router'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import TaskLedgerFields from '@/components/TaskLedgerFields.vue'
 import TaskDigestDialog from '@/components/TaskDigestDialog.vue'
+import AppTaskReleaseDialog from '@/components/AppTaskReleaseDialog.vue'
 import TaskReleaseDialog from '@/components/TaskReleaseDialog.vue'
 import { TASK_STATUS, RISK_META, LEDGER_DEFAULTS, localDate, taskOwners, taskAssigneeOptions, taskAssigneeLabel, hasRisk, filterLedger, taskDateQuery } from '@/utils/taskLedger'
 import WorkspacePage from '@/components/WorkspacePage.vue'
@@ -378,7 +380,8 @@ async function copySelectedRequirements() {
   }
 }
 const actionTasks = computed(() => selectedTasks.value.length ? selectedTasks.value : filteredTasks.value)
-const releasableTasks = computed(() => actionTasks.value.filter(t => t.status === 'online' && t.target_version && !t.release_record_id))
+const appProductRelease = computed(() => projects.value.find(p => p.id === pid.value)?.name?.replace(/\s+/g, '').toLowerCase() === '纳米workapp端')
+const releasableTasks = computed(() => actionTasks.value.filter(t => t.status === 'online' && t.target_version && (appProductRelease.value || !t.release_record_id)))
 const digestContext = ref(null), releaseVisible = ref(false), releaseRows = ref([])
 watch(filters, () => { selection.value = []; taskTable.value?.clearSelection() })
 watch(versionFiltering, () => load())
@@ -508,7 +511,7 @@ function openEdit(row) {
   form.feature_description = row.feature_description || ''
   dialog.id = row.id
   dialog.originalStatus = row.status
-  dialog.linked = !!row.release_record_id
+  dialog.linked = !!(row.release_record_id || row.product_releases?.length)
   dialog.ingested = !!row.is_ingested
   Object.assign(form, {
     ...Object.fromEntries(Object.entries(LEDGER_DEFAULTS).map(([k,v]) => [k, row[k] ?? v])),

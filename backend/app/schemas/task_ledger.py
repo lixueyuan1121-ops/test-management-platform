@@ -34,3 +34,22 @@ class TaskReleaseCreate(TaskSelection):
     channel: list[str] | None = None
     content: str = Field(min_length=1, max_length=50000)
     memo: str | None = Field(default=None, max_length=10000)
+
+
+class AppReleaseSelection(TaskSelection):
+    version: str = Field(min_length=1, max_length=64)
+
+
+class AppProductDraft(BaseModel):
+    product: str = Field(min_length=1, max_length=32)
+    release_id: int | None = None
+    content: str = Field(min_length=1, max_length=50000)
+    channel: list[str] = Field(default_factory=list)
+    memo: str | None = Field(default=None, max_length=10000)
+
+
+class AppReleaseSave(AppReleaseSelection):
+    release_date: date
+    products: list[AppProductDraft] = Field(min_length=1)
+    # 包括自动匹配和人工确认的归属；键随原文变动，防止覆盖过期预览。
+    assignments: dict[str, list[str]]

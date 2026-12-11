@@ -9,6 +9,8 @@ export async function generateTaskDigest(data, { onTick, signal } = {}) {
 }
 export const saveTaskDigest = data => http.post('/task-ledger/digests', data)
 export const listTaskDigests = project_id => http.get('/task-ledger/digests', { params: { project_id } })
+export const previewAppReleases = data => http.post('/task-ledger/app-releases/preview', data)
+export const saveAppReleases = data => http.post('/task-ledger/app-releases', data)
 export const fillTaskRelease = data => http.post('/task-ledger/releases', data)
 
 // Expired Nami authentication can require one browser login and a verified retry.

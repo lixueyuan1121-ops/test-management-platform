@@ -94,6 +94,11 @@ class TaskUpdate(TaskLedgerFields):
     close_note: str | None = None   # 关闭任务时的备注（通常与 status='closed' 一起提交）
 
 
+class TaskProductReleaseOut(BaseModel):
+    product: str
+    release_id: int
+
+
 class TaskOut(TaskLedgerFields):
     feature_html_name: str | None = None
     id: int
@@ -115,6 +120,7 @@ class TaskOut(TaskLedgerFields):
     closed_at: datetime | None = None
     close_note: str | None = None
     release_record_id: int | None = None
+    product_releases: list[TaskProductReleaseOut] = Field(default_factory=list)
     created_at: datetime
 
     source_group_id: str | None = None

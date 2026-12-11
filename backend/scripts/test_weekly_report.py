@@ -170,6 +170,12 @@ class WeeklyTests(TestCase):
         page = render_week(result)["html"]
         mobile, pc = page.split('<section class="attribution-region" id="platform-pc"')
         mobile = mobile.split('<section class="attribution-region" id="platform-app"')[1]
+        for section, columns in [(mobile, 2), (pc, 3)]:
+            table = section.split("<table aria-label=", 1)[1].split("</table>", 1)[0]
+            self.assertEqual(table.count('<th scope="col">'), columns + 1)
+            self.assertEqual(table.count('<td class="metric '), columns)
+            self.assertEqual("新下发测评" in table, columns == 3)
+            self.assertIn(f"--workload-columns:{columns}", section)
         self.assertIn("附件", mobile)
         self.assertNotIn("2.5 小时", mobile)
         self.assertNotIn("验证批量下载", mobile)

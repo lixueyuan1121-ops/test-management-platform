@@ -74,9 +74,22 @@ class Task(Base):
         cascade="all, delete-orphan", lazy="selectin", order_by="TaskAssignee.user_id"
     )
 
+    product_releases: Mapped[list["TaskProductRelease"]] = relationship(
+        cascade="all, delete-orphan", order_by="TaskProductRelease.product"
+    )
+
     @property
     def assigned_to_ids(self) -> list[int]:
         return list(dict.fromkeys(uid for uid in [self.assigned_to, *(a.user_id for a in self.assignees)] if uid is not None))
+
+
+class TaskProductRelease(Base):
+    """同一任务可以分别归档至不同产品，需求数按任务和产品去重。"""
+    __tablename__ = "task_product_release"
+
+    task_id: Mapped[int] = mapped_column(ForeignKey("task.id", ondelete="CASCADE"), primary_key=True)
+    product: Mapped[str] = mapped_column(String(32), primary_key=True)
+    release_id: Mapped[int] = mapped_column(ForeignKey("release_record.id", ondelete="CASCADE"), index=True)
 
 
 class TaskAssignee(Base):

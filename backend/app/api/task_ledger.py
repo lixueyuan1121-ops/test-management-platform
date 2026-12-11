@@ -15,7 +15,9 @@ from app.core.enums import ProjectRole, TaskStatus
 from app.db.session import get_db
 from app.models import Project, ReleaseRecord, Task, TaskDigest, User
 from app.schemas.common import ok
-from app.schemas.task_ledger import DigestGenerate, DigestSave, TaskReleaseCreate
+from app.schemas.task_ledger import AppReleaseSave, AppReleaseSelection, DigestGenerate, DigestSave, TaskReleaseCreate
+from app.services.app_task_releases import is_app_release_project, release_context, save_app_releases
+from sqlalchemy.exc import IntegrityError
 from app.services.nami_deploy import is_short_url, is_uploaded_html_url
 from app.services.nami_file_share import canonical_work_share_url
 
@@ -250,6 +252,27 @@ def shared_digest(code: str, db: Session = Depends(get_db), user: User = Depends
     return ok({'html': publication.html})
 
 
+@router.post("/app-releases/preview")
+def preview_app_release(body: AppReleaseSelection, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    assert_project_role(db, user, body.project_id, WRITE_ROLES)
+    products, sections = release_context(db, body)
+    records = (db.query(ReleaseRecord).filter_by(project_id=body.project_id, version=body.version.strip())
+               .order_by(ReleaseRecord.release_date.desc(), ReleaseRecord.id.desc()).all())
+    return ok({"products": products, "sections": sections,
+               "records": [{"id": r.id, "product": r.sub_product, "date": str(r.release_date),
+                            "content": r.content} for r in records if r.sub_product in products]})
+
+
+@router.post("/app-releases")
+def fill_app_releases(body: AppReleaseSave, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    assert_project_role(db, user, body.project_id, WRITE_ROLES)
+    try:
+        return ok(save_app_releases(db, body, user))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, detail="任务归档状态已变动，请重新预览后再保存")
+
+
 @router.post("/releases")
 def fill_release(body: TaskReleaseCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from app.api.release import _norm_channel, _norm_sub_product, _to_out
@@ -257,6 +280,8 @@ def fill_release(body: TaskReleaseCreate, db: Session = Depends(get_db), user: U
     project = db.get(Project, body.project_id)
     if not project:
         raise HTTPException(404, detail="项目不存在")
+    if is_app_release_project(project):
+        raise HTTPException(409, detail="请按发版产品分别确认 APP 端的上线内容")
     # 同项目归档串行；同时锁任务和目标记录，重复点击不重复累加。
     db.query(Project).filter_by(id=body.project_id).with_for_update().one()
     tasks = selected_tasks(db, body.project_id, body.task_ids, lock=True)

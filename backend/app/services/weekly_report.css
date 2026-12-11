@@ -52,7 +52,7 @@
   .weekly .region-title { font-size: 20px }
   .workload-chart table, .workload-chart tbody { display: block }
   .workload-chart thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .workload-chart tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 15px 0 }
+  .workload-chart tbody tr { display: grid; grid-template-columns: repeat(var(--workload-columns, 3), minmax(0, 1fr)); gap: 12px; padding: 15px 0 }
   .workload-chart tbody th, .workload-chart td { padding: 0 }
   .workload-chart tbody th { grid-column: 1 / -1; font-size: 16px }
   .workload-chart tbody th small { display: inline; margin-left: 10px }

@@ -151,14 +151,15 @@ def members_section(project):
 
     content = ['<section><h4>项目成员与分工</h4>']
     if active:
-        peaks = {key: max(getattr(p, key) for p in active) for key, _, _ in WORKLOAD_METRICS}
-        headers = "".join(f'<th scope="col">{label}</th>' for _, label, _ in WORKLOAD_METRICS)
+        metrics = tuple(metric for metric in WORKLOAD_METRICS if project.platform != "app" or metric[0] != "eval_runs")
+        peaks = {key: max(getattr(p, key) for p in active) for key, _, _ in metrics}
+        headers = "".join(f'<th scope="col">{label}</th>' for _, label, _ in metrics)
         rows = []
         for person in active:
             focus = " · ".join(short(area, 24) for area in person.focus_areas)
-            cells = "".join(chart_cell(person, key, label, unit, peaks[key]) for key, label, unit in WORKLOAD_METRICS)
+            cells = "".join(chart_cell(person, key, label, unit, peaks[key]) for key, label, unit in metrics)
             rows.append(f'<tr><th scope="row">{escape(person.name)}<small>{escape(focus)}</small></th>{cells}</tr>')
-        content.append(f'<figure class="workload-chart"><figcaption>条长按本项目各列最高值折算</figcaption>'
+        content.append(f'<figure class="workload-chart" style="--workload-columns:{len(metrics)}"><figcaption>条长按本项目各列最高值折算</figcaption>'
                        f'<table aria-label="{escape(project.name)}成员工作量条形图"><thead><tr>'
                        f'<th scope="col">成员 / 主要分工</th>{headers}</tr></thead><tbody>{"".join(rows)}</tbody>'
                        f'</table></figure>')

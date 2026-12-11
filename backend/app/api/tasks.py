@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import assert_project_role, get_current_user
 from app.core.enums import ProjectRole, TaskStatus
@@ -69,6 +69,7 @@ def _to_out(db: Session, t: Task, on_date: date | None = None, names: dict | Non
         "close_note": t.close_note,
         **{field: getattr(t, field) for field in TaskLedgerFields.model_fields},
         "release_record_id": t.release_record_id,
+        "product_releases": [{"product": link.product, "release_id": link.release_id} for link in t.product_releases],
         "created_at": t.created_at.isoformat() if t.created_at else None,
     }
 
@@ -132,7 +133,7 @@ def list_tasks(
     # Preserve legacy day queries; no date parameters means all dates.
     selected = sorted(set(dates or []) | ({date} if date else set()))
     assert_project_role(db, user, project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
-    q = db.query(Task).filter(Task.project_id == project_id)
+    q = db.query(Task).options(selectinload(Task.product_releases)).filter(Task.project_id == project_id)
     q = filter_task_dates(q, selected, start_date, end_date)
     if mine and not user.is_platform_admin:
         q = q.filter(or_(Task.assigned_to == user.id, Task.assignees.any(TaskAssignee.user_id == user.id)))
@@ -245,7 +246,7 @@ def update_task(
             db.rollback()
             raise HTTPException(409, detail='任务负责人已被其他管理员更新，请刷新后重试')
         t.assignment_revision = previous_revision + 1
-    if "target_version" in body.model_fields_set and t.release_record_id:
+    if "target_version" in body.model_fields_set and (t.release_record_id or t.product_releases):
         if (body.target_version or "").strip() != (t.target_version or "").strip():
             raise HTTPException(400, detail="任务已填写发版记录，不能修改归属版本")
     if body.assigned_to is not None and not db.get(User, body.assigned_to):

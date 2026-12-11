@@ -11,6 +11,8 @@ from app.core.deps import assert_project_role, get_current_user, require_platfor
 from app.core.enums import IssueStatus, ProjectRole
 from app.db.session import get_db
 from app.models import ExecRun, Project, ProjectMember, ReleaseRecord, ReleaseProduct, RemainingIssue, Task, User
+from app.models.task import TaskProductRelease
+from app.services.app_task_releases import is_app_release_project
 from app.schemas.common import ok
 
 router = APIRouter(prefix="/api/releases", tags=["releases"])
@@ -38,7 +40,8 @@ def _sub_products_for(platform_type: str | None) -> tuple[str, ...]:
 def _project_products(db: Session, project: Project) -> list[str]:
     custom = [name for (name,) in db.query(ReleaseProduct.name)
               .filter(ReleaseProduct.project_id == project.id).order_by(ReleaseProduct.id).all()]
-    return list(dict.fromkeys([*_sub_products_for(project.platform_type), *custom]))
+    platform = "app" if is_app_release_project(project) else project.platform_type
+    return list(dict.fromkeys([*_sub_products_for(platform), *custom]))
 
 
 def _norm_sub_product(v: str | None, platform_type: str | None, *, db: Session | None = None, project_id: int | None = None) -> str | None:
@@ -48,6 +51,8 @@ def _norm_sub_product(v: str | None, platform_type: str | None, *, db: Session |
     v = v.strip()
     if not v:
         return None
+    if not platform_type and db is not None and project_id is not None and is_app_release_project(db.get(Project, project_id)):
+        platform_type = "app"
     if v not in _sub_products_for(platform_type):
         exists = db is not None and db.query(ReleaseProduct.id).filter(
             ReleaseProduct.project_id == project_id, ReleaseProduct.name == v
@@ -394,8 +399,10 @@ def get_release(rid: int, db: Session = Depends(get_db), user: User = Depends(ge
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="发版记录不存在")
     assert_project_role(db, user, r.project_id, _ALL_ROLES)
     result = _to_out(db, r)
+    product_tasks = db.query(TaskProductRelease.task_id).filter_by(release_id=rid)
+    linked_tasks = db.query(Task).filter((Task.release_record_id == rid) | Task.id.in_(product_tasks))
     result["tasks"] = [{"id": t.id, "title": t.title, "status": t.status.value}
-                       for t in db.query(Task).filter_by(release_record_id=rid).order_by(Task.id).all()]
+                       for t in linked_tasks.order_by(Task.id).all()]
     return ok(result)
 
 
@@ -423,6 +430,10 @@ def update_release(rid: int, body: ReleaseUpdate, db: Session = Depends(get_db),
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="发版记录不存在")
     proj = db.get(Project, r.project_id)
     ptype = proj.platform_type if proj else None
+    if ((body.version is not None and body.version.strip() != r.version) or
+            ("sub_product" in body.model_fields_set and (body.sub_product or "").strip() != (r.sub_product or ""))):
+        if db.query(TaskProductRelease.task_id).filter_by(release_id=rid).first():
+            raise HTTPException(409, detail="这条记录已按产品关联任务，修改版本或产品前请先撤销该次归档")
     if body.version is not None:
         if not body.version.strip():
             raise HTTPException(400, detail="版本号不能为空")
@@ -454,6 +465,7 @@ def delete_release(rid: int, db: Session = Depends(get_db), user: User = Depends
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="发版记录不存在")
     # 老库 ADD COLUMN 没有外键，同样显式解除关联；保留任务的归属版本。
     db.query(Task).filter_by(release_record_id=rid).update({"release_record_id": None})
+    db.query(TaskProductRelease).filter_by(release_id=rid).delete(synchronize_session=False)
     db.delete(r)
     db.commit()
     return ok({"deleted": rid})

@@ -630,6 +630,51 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(saved.created_by, 1)
         self.assertEqual(self.db.get(ReleaseRecord, foreign_rel['id']).req_count, 1)
 
+    def app_release_selection(self, title):
+        proj = self.db.get(Project, 1)
+        proj.name, proj.platform_type = "纳米Work APP端", "app"
+        self.db.commit()
+        task = self.task(title=title, target_version="1.2")
+        self.client.patch(f"/api/tasks/{task['id']}", json={"status": "online"})
+        return {"project_id": 1, "task_ids": [task["id"]], "version": "1.2"}
+
+    def test_app_release_platforms_supplement_and_retry(self):
+        base = self.app_release_selection("【Android】扫码登录\n【iOS】优化相册")
+        url = "/api/task-ledger/app-releases"
+        sections = self.client.post(url + "/preview", json=base).json()["data"]["sections"]
+        self.assertEqual([(s["platform"], s["text"]) for s in sections], [("Android", "扫码登录"), ("iOS", "优化相册")])
+        for section, product in zip(sections, ["纳米Work Android端", "纳米Work iOS端"]):
+            payload = dict(base, release_date=self.today, products=[dict(product=product, content=section["text"])],
+                           assignments={section["key"]: [product]})
+            saved = self.client.post(url, json=payload)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            rid = saved.json()["data"][0]["id"]
+            record = self.client.get(f"/api/releases/{rid}").json()["data"]
+            self.assertEqual((record["sub_product"], record["content"], record["req_count"]), (product, section["text"], 1))
+            self.assertEqual([t["id"] for t in record["tasks"]], base["task_ids"])
+            self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+        self.assertEqual(self.db.query(ReleaseRecord).count(), 2)
+
+    def test_app_release_requires_assignments_and_rolls_back_batch(self):
+        base = self.app_release_selection("需求概述\n【Android】扫码\n继续扫码\n【iOS】相册")
+        url = "/api/task-ledger/app-releases"
+        sections = self.client.post(url + "/preview", json=base).json()["data"]["sections"]
+        common, android, ios = [s["key"] for s in sections]
+        a, b, c = "纳米Work Android端", "360安全龙虾Android端", "纳米Work iOS端"
+        drafts = [dict(product=name, content=content) for name, content in [(a, "需求概述"), (b, "扫码"), (c, "相册")]]
+        payload = dict(base, release_date=self.today, products=drafts, assignments={ios: [c]})
+        self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+        payload["assignments"].update({common: [a], android: [c]})
+        self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+        payload["assignments"][android] = [b]
+        drafts[-1]["release_id"] = 9999
+        self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+        self.assertEqual(self.db.query(ReleaseRecord).count(), 0)
+        drafts[-1].pop("release_id")
+        saved = self.client.post(url, json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(len(saved.json()["data"]), 3)
+
     def test_release_create_retry_append_and_delete(self):
         a = self.task(target_version='3.27.0'); b = self.task(title='第二项',target_version='3.27.0')
         payload = dict(project_id=1, task_ids=[a['id']], version='3.27.0', release_date=self.today, content='人工确认的上线内容')
