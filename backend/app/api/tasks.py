@@ -376,15 +376,12 @@ def _copy_task(source, assigned_by, target_date, status):
 
 
 @router.post("/duplicate")
-def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: User = Depends(get_current_user),
-                    background_tasks: BackgroundTasks = None):
+def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from app.api.task_ledger import selected_tasks
-    from app.services.task_assignment import dispatch_assignment_notices, queue_assignment
 
     assert_project_role(db, user, body.project_id, (ProjectRole.admin, ProjectRole.member))
     sources = selected_tasks(db, body.project_id, body.task_ids, lock=True)
     created_ids = []
-    notify_ids = []
     for source in sources:
         key = f"duplicate:{user.id}:{body.request_id.hex}:{source.id}"
         if not claim_task_source(db, key, copy_source_id=source.id):
@@ -403,17 +400,10 @@ def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: U
             select(literal(task.id), literal(task.project_id), ChecklistItem.test_case_id)
             .where(ChecklistItem.task_id == source.id)
         ))
-        if task.assigned_to is not None:
-            task.assignment_revision = 1
-            queue_assignment(db, task, user)
-            notify_ids.append(task.id)
         created_ids.append(task.id)
         if source.feature_html_name:
             db.expire(source, ["feature_html"])
     db.commit()
-    if background_tasks is not None:
-        for task_id in notify_ids:
-            background_tasks.add_task(dispatch_assignment_notices, task_id)
     return ok({"created_ids": created_ids})
 
 

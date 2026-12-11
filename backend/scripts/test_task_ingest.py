@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, Mock, patch
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -115,6 +116,31 @@ class IngestTests(unittest.TestCase):
         self.update(task['id'], {'assigned_to_ids': [2, 3]})
         task_assignment.dispatch_assignment_notices()
         self.assertEqual(self.sender.call_count, 1)
+
+    def test_copy_with_owners_sends_no_assignment_notice(self):
+        first = self.create_manual(assigned_to_ids=[2, 3])
+        second = self.create_manual(assigned_to=6)
+        self.sender.reset_mock()
+        for sources in ([first], [first, second]):
+            with self.subTest(count=len(sources)):
+                body = dict(project_id=1, task_ids=[row['id'] for row in sources], request_id=str(uuid4()))
+                response = self.client.post('/api/tasks/duplicate', headers=self.headers, json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+                created = response.json()['data']['created_ids']
+                self.assertEqual(len(created), len(sources))
+                replay = self.client.post('/api/tasks/duplicate', headers=self.headers, json=body)
+                self.assertEqual(replay.json()['data']['created_ids'], [])
+                with self.sessions() as db:
+                    for tid, source in zip(created, sources):
+                        self.assertEqual(db.get(Task, tid).assigned_to_ids, source['assigned_to_ids'])
+                    self.assertEqual(db.query(TaskAssignmentNotice).filter(TaskAssignmentNotice.task_id.in_(created)).count(), 0)
+                task_assignment.dispatch_assignment_notices()
+                self.sender.assert_not_called()
+
+        response = self.update(created[0], {'assigned_to_ids': [6]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.sender.assert_called_once()
+        self.assertEqual(self.sender.call_args.kwargs['at_accounts'], ['domain6'])
 
     def test_manual_failed_notice_retries_and_clear_cancels(self):
         self.sender.return_value = False
