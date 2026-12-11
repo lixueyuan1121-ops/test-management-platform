@@ -52,6 +52,36 @@ class TaskStatusConflictTests(unittest.TestCase):
         self.assertEqual(rows[0]['status'], 'ready_online')
         self.assertEqual(rows[0]['description'], '已上预发，等待素材')
 
+    def test_legacy_patch_cannot_reopen_completed_testing_without_snapshot(self):
+        self.update(status='ready_online')
+        with self.assertRaises(HTTPException) as error:
+            self.update(status='testing')
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.task.status, TaskStatus.ready_online)
+
+    def test_sync_preserves_completed_testing_even_without_manual_lock(self):
+        self.task.status = TaskStatus.ready_online
+        self.db.commit()
+        for target in ('pending', 'testing'):
+            result = sync_task_status(self.task.id, TaskUpdate(status=target), self.db, self.user)
+            self.assertEqual(result['data']['status'], 'ready_online')
+        result = sync_task_status(self.task.id, TaskUpdate(status='online', expected_status='ready_online'),
+                                  self.db, self.user)
+        self.assertEqual(result['data']['status'], 'online')
+        self.assertIsNotNone(self.task.online_at)
+
+    def test_sync_uses_current_status_and_respects_manual_changes(self):
+        self.task.status = TaskStatus.testing
+        self.db.commit()
+        result = sync_task_status(self.task.id, TaskUpdate(status='online', expected_status='pending'),
+                                  self.db, self.user)
+        self.assertEqual(result['data']['status'], 'testing')
+        self.update(status='ready_online')
+        for target in ('testing', 'online'):
+            result = sync_task_status(self.task.id, TaskUpdate(status=target, expected_status='ready_online'),
+                                      self.db, self.user)
+            self.assertEqual(result['data']['status'], 'ready_online')
+
     def test_fresh_intentional_reopen_is_allowed(self):
         self.update(status='ready_online')
         self.update(status='testing', expected_status='ready_online')

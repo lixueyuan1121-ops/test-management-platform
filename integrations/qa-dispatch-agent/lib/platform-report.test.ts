@@ -186,9 +186,9 @@ async function withPlatform(run: (cfg: PlatformConfig, state: any) => Promise<vo
       }
       return void respond({ task, created });
     }
-    if (req.method === 'PATCH') {
+    if (req.method === 'PATCH' && req.url?.endsWith('/sync')) {
       state.patches.push({ url: req.url, body });
-      return void respond({});
+      return void respond({ status: body.status });
     }
     state.posts.push({ unexpected: `${req.method} ${req.url}` });
     res.statusCode = 404;
@@ -230,6 +230,25 @@ test('重复回填按原消息 ID 关联，人工改名/负责人不会影响识
     assert.deepEqual(state.tasks, [task]);
     assert.equal(state.posts.length, 0);
   }, { tasks: [task] });
+});
+
+test('看板仍在测试时保留平台测试完成和人工接管，允许未锁任务正常推进', async () => {
+  const candidate = { ...submission, platformTaskId: 640, status: 'testing' as const };
+  await withPlatform(async (cfg, state) => {
+    for (const locked of [true, false]) {
+      state.tasks[0].status_locked = locked;
+      reconcileEntriesWithPlatform([candidate], state.tasks);
+      assert.equal(candidate.status, 'testing');
+      assert.equal((await syncEntryStatus(cfg, candidate)).skipped, true);
+    }
+    state.tasks[0].status = 'pending';
+    state.tasks[0].status_locked = true;
+    assert.equal((await syncEntryStatus(cfg, candidate)).skipped, true);
+    assert.equal(state.patches.length, 0);
+    state.tasks[0].status_locked = false;
+    assert.equal((await syncEntryStatus(cfg, candidate)).skipped, false);
+    assert.deepEqual(state.patches, [{url:'/api/tasks/640/sync', body:{status:'testing', expected_status:'pending'}}]);
+  }, { tasks: [{id:640, status:'ready_online'}] });
 });
 
 test('新回填使用 ingest，完整保留 20000 字说明，不派单、不写占位单号', async () => {

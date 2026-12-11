@@ -224,6 +224,9 @@ def update_task(
     assert_project_role(db, user, t.project_id, (ProjectRole.admin, ProjectRole.member))
     if body.status is not None and body.expected_status is not None and body.expected_status != t.status:
         raise HTTPException(409, detail='任务状态已更新，请刷新列表并重新打开编辑后重试')
+    if (t.status == TaskStatus.ready_online and body.status in (TaskStatus.pending, TaskStatus.testing)
+            and body.expected_status is None):
+        raise HTTPException(409, detail="任务已测试完成，请刷新后从当前状态重新操作")
     ids = _assignee_ids(db, body)
     # Existing forms may resend the primary owner without the additional owners.
     if 'assigned_to' in body.model_fields_set and body.assigned_to is None and body.assigned_to_ids is None:
@@ -313,10 +316,17 @@ def sync_task_status(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="任务不存在")
     assert_project_role(db, user, t.project_id, (ProjectRole.admin,))
     new_status = getattr(body, "status", None)
-    if new_status is not None and not t.status_locked and new_status != t.status:
-        _stamp_terminal(t, new_status)   # agent 自动同步到 online/closed 也刷新时间戳
-        t.status = new_status
+    if new_status is not None:
+        # 校验和写入放在同一条 UPDATE 内，避免读取后被人工接管又遭旧快照覆盖。
+        candidate = db.query(Task).filter(Task.id == tid, Task.status_locked.is_(False), Task.status != new_status)
+        if body.expected_status is not None:
+            candidate = candidate.filter(Task.status == body.expected_status)
+        if new_status in (TaskStatus.testing, TaskStatus.pending):
+            candidate = candidate.filter(Task.status != TaskStatus.ready_online)
+        if candidate.update({Task.status: new_status}, synchronize_session=False):
+            _stamp_terminal(t, new_status)
     db.commit()
+    db.refresh(t)
     return ok(_to_out(db, t))
 
 

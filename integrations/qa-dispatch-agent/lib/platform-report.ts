@@ -292,9 +292,23 @@ export function reconcileEntriesWithPlatform(
   return { reversed, closedTicketIds };
 }
 
+/** 两个派单入口共用。测试完成是平台独立阶段，不能折算成看板的 done（已上线）。 */
+export async function syncPlatformStatus(
+  cfg: PlatformConfig, token: string,
+  task: { id: number; status: string; status_locked?: boolean }, target: string,
+): Promise<boolean> {
+  if (task.status_locked || task.status === target || task.status === 'blocked') return false;
+  if (task.status === 'unassigned' && target === 'pending') return false;
+  const rank: Record<string, number> = { unassigned: 0, pending: 0, testing: 1, blocked: 1, ready_online: 2, online: 3 };
+  if (!(task.status in rank) || !(target in rank) || rank[task.status] > rank[target]) return false;
+  const saved = await apiFetch(cfg, 'PATCH', `/api/tasks/${task.id}/sync`,
+    { status: target, expected_status: task.status }, token);
+  return saved.status === target;
+}
+
 /**
  * 同步一条 board entry 的状态到平台（幂等：平台已是目标状态则跳过）。
- * 按 ticketId 从 tasks 列表匹配平台任务，然后 PATCH /tasks/{id} {status}。
+ * 按已关联 ID 或提测单匹配任务，再通过自动同步接口更新。
  */
 export async function syncEntryStatus(
   cfg: PlatformConfig,
@@ -315,15 +329,8 @@ export async function syncEntryStatus(
       return { ok: false, error: 'task-not-found' };
     }
     const cur = tasks.find((t: any) => t.id === taskId);
-    const rank: Record<string, number> = { unassigned: 0, pending: 0, testing: 1, online: 2 };
-    if (cur && (cur.status === target || cur.status === 'closed' || cur.status === 'blocked' ||
-      (rank[cur.status] ?? 0) > (rank[target] ?? 0) ||
-      cur.status === 'unassigned' && target === 'pending')) {
-      // 平台已是目标状态，无需重复 PATCH
-      return { ok: true, taskId, skipped: true };
-    }
-    const updated = await apiFetch(cfg, 'PATCH', `/api/tasks/${taskId}`, { status: target }, token);
-    return { ok: true, taskId, skipped: false };
+    const changed = await syncPlatformStatus(cfg, token, cur, target);
+    return { ok: true, taskId, skipped: !changed };
   } catch (e) {
     const msg = (e as Error).message;
     console.error(`[platform] ✗ ticket ${entry.ticketId} 状态同步失败：${msg}`);

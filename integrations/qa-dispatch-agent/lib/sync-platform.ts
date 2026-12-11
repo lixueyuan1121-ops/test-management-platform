@@ -15,7 +15,7 @@ import {
  *
  * 逻辑：
  *  1. 对 board.json 中 reportedToPlatform != true 的 entry 先补报（创建平台任务），成功后标记；
- *  2. 对已上报的 entry 做状态同步（PATCH /api/tasks/{id} {status}），幂等。
+ *  2. 对已上报的 entry 做状态同步（PATCH /api/tasks/{id}/sync），幂等。
  *
  * 并发防护：用 runs/.sync.lock 目录做进程互斥锁（mkdir 原子性），
  * 防止提测 cron 第 4.3 步的即时上报与平台同步 cron 同时执行导致重复创建平台任务。
