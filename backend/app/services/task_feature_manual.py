@@ -13,7 +13,7 @@ from sqlalchemy import func
 
 from app.core.config import settings
 from app.models.task import Task
-from app.models.task_digest import TaskDigestManual
+from app.models.task_digest import TaskDigestManual, TaskDigestPublication
 from app.services import nami_deploy, nami_file_share
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -51,6 +51,13 @@ def prepare_manual(db, publication, digest):
     signature = hashlib.sha256(json.dumps([list(row) for row in ordered], ensure_ascii=False).encode()).hexdigest()
     if record is None:
         record = TaskDigestManual(publication_id=publication.id)
+        previous = (db.query(TaskDigestManual).join(TaskDigestPublication)
+                    .filter(TaskDigestPublication.digest_id == digest.id, TaskDigestManual.source_hash == signature,
+                            TaskDigestManual.short_url.isnot(None))
+                    .order_by(TaskDigestPublication.id.desc()).first())
+        if previous and nami_file_share.canonical_work_share_url(previous.short_url) and saved_upload(previous):
+            record.source_hash = signature
+            record.upload_url, record.html_hash, record.short_url = previous.upload_url, previous.html_hash, previous.short_url
         db.add(record)
     if record.source_hash != signature:
         record.source_hash = signature

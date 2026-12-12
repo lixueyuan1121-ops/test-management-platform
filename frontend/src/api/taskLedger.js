@@ -14,14 +14,21 @@ export const saveAppReleases = data => http.post('/task-ledger/app-releases', da
 export const fillTaskRelease = data => http.post('/task-ledger/releases', data)
 
 // Expired Nami authentication can require one browser login and a verified retry.
-export const publishTaskDigest = data => http.post('/task-ledger/digests/publish', data, { timeout: 510000 })
+export async function publishTaskDigest(data, onSaved) {
+  const url = '/task-ledger/digests/publish', timeout = 510000
+  const result = await http.post(url, data, { timeout, params: { defer_release: true } })
+  if (!result.job_id) return result
+  onSaved?.(result.id)
+  await pollAiJob(result.job_id)
+  return http.post(url, { ...data, id: result.id }, { timeout, params: { prepared_hash: result.source_sha256 } })
+}
 export const getSharedTaskDigest = code => http.get(`/task-ledger/digests/shared/${encodeURIComponent(code)}`, { silent: true })
 
 export async function getDigestReleaseCopy(code, signal) {
   const url = '/task-ledger/digests/shared/' + encodeURIComponent(code) + '/release-copy'
-  const request = () => http.post(url, null, { silent: true, signal })
+  const request = () => http.post(url, null, { silent: true, signal, params: { compact: true } })
   const result = await request()
-  if (!result.job_id) return result.body
+  if (!result.job_id) return result.highlights
   await pollAiJob(result.job_id, { signal })
-  return (await request()).body
+  return (await request()).highlights
 }

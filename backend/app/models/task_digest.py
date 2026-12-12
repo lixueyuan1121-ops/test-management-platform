@@ -75,6 +75,15 @@ class TaskDigestReleaseCopy(Base):
     body: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))
 
 
+class TaskDigestReleaseEdition(Base):
+    """Plain-language item text and short highlights for one exact saved draft."""
+    __tablename__ = "task_digest_release_edition"
+    digest_id: Mapped[int] = mapped_column(ForeignKey("task_digest.id", ondelete="CASCADE"), primary_key=True)
+    source_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    item_texts: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))
+    highlights: Mapped[str] = mapped_column(Text)
+
+
 class WeeklyReportDeployment(Base):
     """Verified publication or an upload checkpoint, keyed by immutable HTML content."""
     __tablename__ = "weekly_report_deployment"

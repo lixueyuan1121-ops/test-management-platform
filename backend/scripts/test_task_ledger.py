@@ -171,7 +171,9 @@ class LedgerTests(unittest.TestCase):
 1. **试验中功能**
 """
         draft = dict(project_id=1, task_ids=[key], report_date=self.today, title='产品 1.0 版本更新说明', content=content)
-        saved = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
+        # Emulate a historical publication that predates prepared release editions.
+        with patch.object(copy, 'release_items', return_value=[]):
+            saved = self.client.post('/api/task-ledger/digests/publish', json=draft).json()['data']
         url = '/api/task-ledger/digests/shared/' + saved['project_html_path'].split('/')[-1] + '/release-copy'
         self.user_id = 4
         self.assertEqual(self.client.post(url).status_code, 403)
@@ -202,6 +204,48 @@ class LedgerTests(unittest.TestCase):
         cached.body = '1. 在账单页选好月份再导出，文件里就只有这个月的账单。\n遗留问题\n2. 请等导出完成再关闭窗口。'
         self.db.commit()
         self.assertEqual(self.client.post(url).json()['data'], result)
+
+    def test_publish_prepares_details_and_compact_highlights_once_for_the_exact_draft(self):
+        from app.services import ai_jobs, task_release_edition as edition
+        from app.models.task_digest import TaskDigestReleaseCopy
+        key = self.task()['id']
+        content = '## 1.0 版本更新说明\n### 更新内容\n07、**搜索任务**\n   原始说明\n   标签：优化\n12. **导出账单**\n   - 子项保留'
+        draft = dict(project_id=1, task_ids=[key], report_date=self.today, title='版本更新说明', content=content)
+        path = '/api/task-ledger/digests/publish'
+        queue = self.client.post(path + '?defer_release=true', json=draft).json()['data']
+        draft['id'] = queue['id']
+        self.assertEqual(self.client.post(path + '?defer_release=true', json=draft).json()['data']['job_id'], queue['job_id'])
+        highlights = '• 输入关键词即可找到以前的任务。\n• 账单可以按月份导出。'
+        texts = {1: '输入关键词找回任务。', 2: '选择一个月份后就能导出账单。'}
+        with patch.object(edition, 'rewrite', return_value=texts) as rewrite, patch.object(edition, 'make_highlights', return_value=highlights):
+            ai_jobs.run_job(sessionmaker(bind=self.engine), queue['job_id'])
+            final = self.client.post(path, params={'prepared_hash': queue['source_sha256']}, json=draft).json()['data']
+            again = self.client.post(path + '?defer_release=true', json=draft).json()['data']
+        self.assertEqual(final['release_highlights'], highlights)
+        self.assertEqual(again['project_html_path'], final['project_html_path'])
+        rewrite.assert_called_once()
+        pub = self.db.query(TaskDigestPublication).one()
+        self.assertIn('<span class="no">07</span>', pub.html)
+        self.assertIn('<span class="no">12</span>', pub.html)
+        self.assertIn('搜索任务', pub.html)
+        self.assertIn('导出账单', pub.html)
+        for value in texts.values():
+            self.assertIn(value, pub.html)
+        self.assertIn('子项保留', pub.html)
+        self.assertNotIn('原始说明', pub.html)
+        self.assertEqual(final['content'], content)
+        old = self.db.get(TaskDigestReleaseCopy, pub.id)
+        from app.services.task_release_copy import release_items
+        self.assertEqual(edition.cached_texts(draft['title'], release_items(content), old.body), texts)
+        self.assertIsNone(edition.cached_texts(draft['title'], release_items(content), old.body.replace('搜索任务','其他任务')))
+        self.client.post('/api/task-ledger/digests', json=dict(draft, content=content+'改'))
+        self.assertEqual(self.client.post(path, params={'prepared_hash':queue['source_sha256']}, json=draft).status_code, 409)
+
+    def test_highlights_reject_extra_sentences_and_retry(self):
+        from app.services import task_release_edition as edition
+        good = ['以前的任务可以用关键词查找。','选择月份后就能导出账单。']
+        with patch.object(edition, 'collect', side_effect=[{'highlights':['一句。两句。','无效。']}, {'highlights':good}]):
+            self.assertEqual(edition._summarize_group(None, []), good)
 
     def test_copy_keeps_exact_numbering_titles_and_explanation_lines(self):
         from app.services.task_release_copy import release_items, format_release_copy

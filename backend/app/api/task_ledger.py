@@ -4,7 +4,7 @@ import hashlib
 import secrets
 import re
 
-from app.models.task_digest import TaskDigestPublication, TaskDigestGeneration, TaskDigestDeployment, TaskDigestManual
+from app.models.task_digest import TaskDigestPublication, TaskDigestGeneration, TaskDigestDeployment, TaskDigestManual, TaskDigestReleaseEdition
 
 from fastapi.responses import RedirectResponse
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -77,6 +77,8 @@ def digest_out(row, db=None):
                    .order_by(TaskDigestPublication.id.desc()).first()) if db else None
     deployment = db.get(TaskDigestDeployment, publication.id) if db and publication else None
     manual = db.get(TaskDigestManual, publication.id) if publication else None
+    highlights = (db.query(TaskDigestReleaseEdition.highlights).filter_by(
+        digest_id=row.id, source_sha256=publication.source_sha256).scalar()) if publication else None
     manual_share = canonical_work_share_url(manual.short_url) if manual else None
     short_url = deployment.url if deployment and deployment.hosting == 'nami' and is_short_url(deployment.url) else None
     direct_url = deployment.url if deployment and deployment.hosting == 'nami_direct' and is_uploaded_html_url(deployment.url) else None
@@ -94,6 +96,7 @@ def digest_out(row, db=None):
             "manual_url": (manual_share or manual.short_url) if manual else None,
             "manual_status": ("ready" if manual_share else "failed" if manual.error else "pending") if manual else "none",
             "manual_error": manual.error if manual else None,
+            "release_highlights": highlights,
             "share_hosting": "nami" if share_url else None,
             "share_link_type": "work_share" if work_share else "short" if short_url else "direct" if direct_url else "pending" if publication else "none"}
 
@@ -138,12 +141,17 @@ def list_digests(project_id: int = Query(...), db: Session = Depends(get_db), us
     return ok([digest_out(r, db) for r in rows])
 
 
-def _save_digest(body, db, user):
+def _editable_digest(body, db, user):
     membership = assert_project_role(db, user, body.project_id, WRITE_ROLES)
     row = db.query(TaskDigest).filter_by(id=body.id).with_for_update().first() if body.id else None
     if body.id and (not row or row.project_id != body.project_id or
                     (row.author_id != user.id and membership.role != ProjectRole.admin)):
         raise HTTPException(404, detail="日报不存在或无编辑权限")
+    return row
+
+
+def _save_digest(body, db, user):
+    row = _editable_digest(body, db, user)
     if row is None:
         selected_tasks(db, body.project_id, body.task_ids)
         row = TaskDigest(project_id=body.project_id, author_id=user.id,
@@ -164,10 +172,28 @@ def save_digest(body: DigestSave, db: Session = Depends(get_db), user: User = De
 
 
 @router.post("/digests/publish")
-def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                   defer_release: bool = False, prepared_hash: str | None = None):
     from app.services.task_digest_skill import render_task_digest_html
-    row = _save_digest(body, db, user)
-    html = render_task_digest_html({'title': row.title, 'content': row.content, 'report_date': str(row.report_date)})
+    from app.services.task_release_copy import release_items, format_release_copy
+    from app.services.task_release_edition import detailed_content, prepare_edition, queue_edition
+    from app.models.task_digest import TaskDigestReleaseCopy
+    if prepared_hash:
+        row = _editable_digest(body, db, user)
+        if not row or source_hash(row) != prepared_hash:
+            raise HTTPException(409, detail='日报已被修改，请重新打开后发布')
+    else:
+        row = _save_digest(body, db, user)
+    content, signature = row.content, source_hash(row)
+    items = release_items(content)
+    if items:
+        edition = db.get(TaskDigestReleaseEdition, (row.id, signature))
+        if not edition and defer_release:
+            return ok(queue_edition(db, row, signature, user.id))
+        edition = edition or prepare_edition(db, row, signature)
+        texts = {int(k): v for k, v in json.loads(edition.item_texts).items()}
+        content = detailed_content(content, texts)
+    html = render_task_digest_html({'title': row.title, 'content': content, 'report_date': str(row.report_date)})
     html_hash = hashlib.sha256(html.encode('utf-8')).hexdigest()
     publication = db.query(TaskDigestPublication).filter_by(
         digest_id=row.id, source_sha256=source_hash(row), html_sha256=html_hash).first()
@@ -176,6 +202,8 @@ def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User =
             source_sha256=source_hash(row), html_sha256=html_hash, html=html)
         db.add(publication)
     db.flush()
+    if items and not db.get(TaskDigestReleaseCopy, publication.id):
+        db.add(TaskDigestReleaseCopy(publication_id=publication.id, body=format_release_copy(row.title, items, texts)))
     publication_id, digest_id = publication.id, row.id
     deployed = db.get(TaskDigestDeployment, publication_id)
     previous = (deployed.url, deployed.hosting, deployed.verified_direct_url) if deployed else None
@@ -203,7 +231,7 @@ def publish_digest(body: DigestSave, db: Session = Depends(get_db), user: User =
 
 
 @router.post("/digests/shared/{code}/release-copy")
-def release_copy(code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def release_copy(code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user), compact: bool = False):
     from app.models import AiJob
     from app.models.task_digest import TaskDigestReleaseCopy
     from app.services import ai_jobs, generators
@@ -213,6 +241,16 @@ def release_copy(code: str, db: Session = Depends(get_db), user: User = Depends(
         raise HTTPException(404, detail='日报不存在')
     digest = db.get(TaskDigest, publication.digest_id)
     assert_project_role(db, user, digest.project_id, READ_ROLES)
+    if compact:
+        edition = db.get(TaskDigestReleaseEdition, (digest.id, publication.source_sha256))
+        if edition:
+            return ok({'highlights': edition.highlights})
+        if source_hash(digest) != publication.source_sha256:
+            raise HTTPException(409, detail='日报已更新，请重新打开')
+        if not release_items(digest.content):
+            return ok({'highlights': ''})
+        from app.services.task_release_edition import queue_edition
+        return ok(queue_edition(db, digest, publication.source_sha256, user.id))
     cached = db.get(TaskDigestReleaseCopy, publication.id)
     if cached:
         # The original formatter cached one numbered explanation per item.

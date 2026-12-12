@@ -67,12 +67,12 @@ assert.deepEqual(filterLedger([...rows,pending], {...defaults,owner:['__unset',4
 const digest = {
   title: '产品 1.2 版本更新说明',
   content: '## 1.2 版本更新说明\n### 更新内容\n1. **导出 HTML**\n   说明文字\n## 1.3 测试日报\n1. **测试中条目**',
+  release_highlights: '• 可按月份导出账单。\n• 搜索结果可直接打开。',
   manual_url: 'https://manual.zhaomi.cn/',
   verified_direct_url: 'https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
 }
 assert.equal(digestShareText(digest, 'https://release.zhaomi.cn/'), [
-  digest.title, '1. 导出 HTML', '   说明文字', '在线说明 HTML：https://release.zhaomi.cn/',
-  '备用 HTML 直链：https://ns.chat.360.cn/zhaomi-so/client-up/demo/index.html',
+  digest.title, digest.release_highlights, '在线说明 HTML：https://release.zhaomi.cn/',
   '使用说明和相关案例详见：https://manual.zhaomi.cn/',
 ].join('\n'))
 assert.equal(digestShareText({ title: '历史日报', content: '旧正文' }, '/d/snapshot'), '历史日报\n在线说明 HTML：/d/snapshot')

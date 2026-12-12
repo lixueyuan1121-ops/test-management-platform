@@ -65,34 +65,10 @@ export function downloadText(content, filename, type = 'text/plain;charset=utf-8
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-// Use the author's saved explanations whenever a rewritten edition is unavailable.
-export function digestShareText(draft, onlineUrl, releaseBody) {
+export function digestShareText(draft, onlineUrl, highlights = draft.release_highlights) {
   const lines = [draft.title.trim()]
-  if (releaseBody != null) {
-    if (releaseBody) lines.push(releaseBody)
-  } else {
-    let release = false, inItem = false
-    for (const raw of (draft.content || '').split(/\r?\n/)) {
-      const line = raw.trim().replace(/\*\*/g, '')
-      if (/^##\s/.test(raw)) {
-        const heading = line.slice(2).trim()
-        release = heading.endsWith('版本更新说明')
-        inItem = false
-        if (release && !draft.title.endsWith(heading)) lines.push(heading)
-      } else if (release && /^#{3,}\s/.test(raw)) {
-        inItem = false
-        const section = line.replace(/^#+\s*/, '')
-        if (section !== '更新内容') lines.push(section)
-      } else if (release && /^\d+[.、]\s*\S/.test(raw)) {
-        inItem = true
-        lines.push(line)
-      } else if (inItem && line && !/^标签[：:]/.test(line)) {
-        lines.push('   ' + line)
-      }
-    }
-  }
+  if (highlights) lines.push(highlights)
   lines.push(`在线说明 HTML：${onlineUrl}`)
-  if (!draft.public_short_path && draft.verified_direct_url && draft.verified_direct_url !== onlineUrl) lines.push(`备用 HTML 直链：${draft.verified_direct_url}`)
   if (draft.manual_url) lines.push(`使用说明和相关案例详见：${draft.manual_url}`)
   return lines.join('\n')
 }

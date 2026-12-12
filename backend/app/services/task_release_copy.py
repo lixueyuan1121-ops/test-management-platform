@@ -13,26 +13,30 @@ from app.services import ai_jobs, generators
 from app.services.task_digest_summary import collect
 
 
-def release_items(content):
+def release_items(content, *, positions=None):
     items = []
     version, section = None, ''
     current = None
-    for line in content.splitlines():
+    for index, line in enumerate(content.splitlines()):
         heading = re.fullmatch(r'##\s+(.+?)\s*', line)
         if heading:
             group = re.fullmatch(r'(.*?)\s*版本更新说明', heading[1])
             version = group[1].strip() if group else None
             section, current = '', None
-        elif line.startswith('#'):
-            section, current = line.lstrip('#').strip(), None
+        elif line.startswith('#') or re.fullmatch(r'\*\*.+\*\*', line):
+            section, current = line.strip('#* ').strip(), None
         elif version is not None:
             item = re.match(r'^(\d+[.、]\s*|[-*+]\s+)(\S.*)', line)
             if item:
                 current = dict(id=len(items) + 1, version=version, section=section,
                                marker=item[1], title=item[2].replace('**', ''), details=[])
                 items.append(current)
+                if positions is not None:
+                    positions.append((index, []))
             elif current and line.strip() and not line.strip().startswith(('标签：', '标签:')):
                 current['details'].append(line.strip().replace('**', ''))
+                if positions is not None and not line.lstrip().startswith(('- ', '* ', '+ ')):
+                    positions[-1][1].append(index)
     return items
 
 

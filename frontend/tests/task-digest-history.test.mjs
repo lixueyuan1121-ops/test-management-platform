@@ -14,7 +14,7 @@ function dialog(role = 'member', overrides = {}) {
     onMounted() {}, onBeforeUnmount() {}, defineEmits: () => () => {},
     defineProps: () => ({ context: { project_id: 1, task_ids: [], report_date: '2026-11-12' } }),
     useAuthStore: () => ({ user: { id: 2 }, roleIn: () => role }),
-    ElMessage: { success() {}, warning() {} }, ElMessageBox: { confirm: async () => {} },
+    ElMessage: { success() {}, warning() {}, error() {} }, ElMessageBox: { confirm: async () => {} },
     saveTaskDigest: async data => { calls.push('save'); return data },
     publishTaskDigest: async data => { calls.push('publish'); return data },
     downloadText: () => calls.push('export'),
@@ -128,15 +128,15 @@ test('copy release content uses the rewritten edition and keeps the correct shar
     content: '## 1.0 版本更新说明\n1. **导出筛选态**\n   仅导出所选月份。' }
   const view = dialog('guest', { digestShareText, getDigestReleaseCopy: async code => {
     assert.equal(code, 'Abcd1234efgh5678')
-    return '1. 导出筛选态\n   在账单页选好月份再导出，文件里就只有这个月的账单。'
+    return '• 可以按月份导出账单。\n• 账单会沿用筛选条件。'
   } })
   await view.restore(published)
   await view.copyLink()
-  assert.deepEqual(view.calls, [[report.title, '1. 导出筛选态\n   在账单页选好月份再导出，文件里就只有这个月的账单。', '在线说明 HTML：' + url].join('\n')])
+  assert.deepEqual(view.calls, [[report.title, '• 可以按月份导出账单。\n• 账单会沿用筛选条件。', '在线说明 HTML：' + url].join('\n')])
   const fallback = dialog('guest', { digestShareText, getDigestReleaseCopy: async () => { throw Error('offline') } })
   await fallback.restore(published)
   await fallback.copyLink()
-  assert.match(fallback.calls[0], /仅导出所选月份/)
+  assert.deepEqual(fallback.calls, [])
   let resolve
   const stale = dialog('admin', { digestShareText, getDigestReleaseCopy: () => new Promise(done => { resolve = done }) })
   await stale.restore(published)
@@ -154,7 +154,7 @@ const savedRelease = {
   content: '## 3.50.0 版本更新说明\n1. **任务搜索**\n   从搜索结果打开任务。',
 }
 
-test('publish immediately opens the saved summary, then renders the rewritten text without copying', async () => {
+test('legacy preview waits for compact highlights without showing or copying the detailed edition', async () => {
   let finish, started
   const ready = new Promise(resolve => { started = resolve })
   const view = dialog('admin', { digestShareText, getDigestReleaseCopy: () => {
@@ -167,8 +167,8 @@ test('publish immediately opens the saved summary, then renders the rewritten te
   await ready
   assert.equal(view.summaryVisible.value, true)
   assert.equal(view.copying.value, true)
-  assert.match(view.summaryText.value, /从搜索结果打开任务/)
-  finish('1. 任务搜索\n   输入关键词就能找到此前的任务。')
+  assert.equal(view.summaryText.value, '')
+  finish('• 输入关键词就能找到此前的任务。\n• 搜索结果可以直接打开。')
   await pending
   assert.equal(view.copying.value, false)
   assert.match(view.summaryText.value, /输入关键词就能找到此前的任务/)
@@ -177,9 +177,9 @@ test('publish immediately opens the saved summary, then renders the rewritten te
   assert.deepEqual(view.calls, ['publish'])
 })
 
-test('summary survives a rewrite failure and never advertises a pending manual', async () => {
+test('published highlights appear without a second rewrite and never advertise a pending manual', async () => {
   const view = dialog('admin', { digestShareText, getDigestReleaseCopy: async () => { throw Error('offline') } })
-  await view.restore({ ...savedRelease, manual_status: 'failed' })
+  await view.restore({ ...savedRelease, manual_status: 'failed', release_highlights:'• 可从搜索结果打开任务。\n• 可以查找历史任务。' })
   await view.publish()
   assert.equal(view.summaryVisible.value, true)
   assert.match(view.summaryText.value, /从搜索结果打开任务/)
@@ -206,6 +206,6 @@ test('dismissing the preview discards a late rewrite and a failed publication ne
   assert.ok(!view.summaryText.value.includes('已经关闭的文案'))
   const failed = dialog('admin', { publishTaskDigest: async () => { throw Error('publish failed') } })
   await failed.restore(savedRelease)
-  await assert.rejects(failed.publish(), /publish failed/)
+  await failed.publish()
   assert.equal(failed.summaryVisible.value, false)
 })

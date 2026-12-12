@@ -114,6 +114,8 @@ def _ensure_handlers() -> None:
         import app.services.task_digest_summary  # noqa: F401
     if "task_release_copy" not in _HANDLERS:
         import app.services.task_release_copy  # noqa: F401
+    if "task_release_edition" not in _HANDLERS:
+        import app.services.task_release_edition  # noqa: F401
     if "mission_plan" not in _HANDLERS:
         import app.services.test_missions  # noqa: F401
     if "requirement_analysis" not in _HANDLERS:

@@ -53,7 +53,7 @@
       <el-alert v-if="manualIncomplete" :title="draft.manual_error || '功能手册链接待重试，暂不能复制完整发布内容。'" type="warning" :closable="false" />
       <template #footer>
         <el-button @click="closeSummary">关闭</el-button>
-        <el-button type="primary" :disabled="copying || manualIncomplete" @click="copyText(summaryText, '发布内容已复制')">复制发布内容</el-button>
+        <el-button type="primary" :disabled="copying || manualIncomplete || !summaryText" @click="copyText(summaryText, '发布内容已复制')">复制发布内容</el-button>
       </template>
     </el-dialog>
     <el-dialog :model-value="!!manualCopy" title="手动复制发布内容" width="min(560px, 92vw)" append-to-body @close="manualCopy = ''">
@@ -128,20 +128,22 @@ async function prepareReleaseContent(preview) {
   copyController?.abort()
   copyController = controller
   if (preview) {
-    summaryText.value = digestShareText(content, url)
+    summaryText.value = content.release_highlights != null ? digestShareText(content, url) : ''
     summaryVisible.value = true
   }
   copying.value = true
   try {
-    let body, fallback = false
-    if (code) {
-      try { body = await getDigestReleaseCopy(code, controller.signal) }
-      catch { fallback = true }
+    let highlights = content.release_highlights
+    if (highlights == null && code) {
+      try { highlights = await getDigestReleaseCopy(code, controller.signal) }
+      catch {
+        if (!controller.signal.aborted) ElMessage.warning('版本亮点暂时无法读取，请重新打开后重试')
+        return
+      }
     }
     if (controller.signal.aborted || snapshot() !== original || url !== shareUrl.value ||
         path !== draft.project_html_path || publishing.value) return
-    if (fallback) ElMessage.warning('文案改写暂不可用，本次使用日报中已保存的逐项说明')
-    const text = digestShareText(content, url, body)
+    const text = digestShareText(content, url, highlights)
     if (preview) summaryText.value = text
     else if (!manualIncomplete.value) await copyText(text, '发布内容已复制')
   } finally {
@@ -168,7 +170,11 @@ async function publish() {
   const data = { ...draft }
   const requestedSnapshot = snapshot()
   try {
-    const result = await publishTaskDigest(data)
+    const result = await publishTaskDigest(data, id => {
+      draft.id = id
+      if (draft.author_id == null) draft.author_id = auth.user?.id
+    })
+    draft.release_highlights = result.release_highlights
     draft.verified_direct_url = result.verified_direct_url
     draft.public_short_path = result.public_short_path
     draft.project_html_path = result.project_html_path
@@ -182,6 +188,9 @@ async function publish() {
     else if (result.share_link_type === 'work_share') ElMessage.success('日报分享链接已生成')
     else if (result.share_link_type === 'direct') ElMessage.warning('分享链接暂不可用，可复制官方 HTML 直链')
     else ElMessage.success('HTML 报告已发布')
+  } catch (err) {
+    ElMessage.error(err.response?.data?.msg || err.message || '版本发布失败，请重试')
+    return
   } finally { publishing.value = false }
   if (currentPublication.value) await prepareReleaseContent(true)
 }
