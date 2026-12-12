@@ -1,4 +1,5 @@
 """Run the installed merger/cleaner on uploaded, self-contained HTML documents."""
+from html import escape
 import json
 import sys
 from pathlib import Path
@@ -14,6 +15,18 @@ STATIC_TAGS = set(("html body title main article section div span p h1 h2 h3 h4 
 def prepare_source(path, merger):
     parser = merger.Parser()
     parser.feed(path.read_text(encoding="utf-8-sig"))
+    title = next(parser.root.walk("title"), None)
+    if title is not None and "草稿" in title.text():
+        return False
+    for node in parser.root.walk():
+        classes = (node.attrs.get("class") or "").split()
+        if "draft-banner" in classes:
+            label = node.attrs.get("aria-label") or node.attrs.get("title") or ""
+            if node.text().strip() or label.strip() or node.tag == "img" or next(node.walk("img"), None) is not None:
+                return False
+            # Some final reports retain an empty template slot. The upstream merger
+            # treats the class name alone as a draft, even when the slot is empty.
+            node.attrs["class"] = " ".join(c for c in classes if c != "draft-banner")
     for node in parser.root.walk():
         if node.tag not in STATIC_TAGS | merger.DISCARD | {"iframe"}:
             node.tag = "div"
@@ -33,6 +46,7 @@ def prepare_source(path, merger):
     if not any(next(parser.root.walk(tag), None) for tag in ("article", "main", "body")):
         parser.root.children = [merger.Element("body", children=parser.root.children)]
     path.write_text("".join(n.render() for n in parser.root.children if isinstance(n, merger.Element)), encoding="utf-8")
+    return True
 
 
 def main(skill_dir, manifest):
@@ -41,14 +55,23 @@ def main(skill_dir, manifest):
     import clean_merged_html
 
     sources = [Path(p) for p in json.loads(Path(manifest).read_text(encoding="utf-8"))]
+    ready, drafts = [], []
     for path in sources:
         try:
-            prepare_source(path, merge_reports)
+            if prepare_source(path, merge_reports):
+                ready.append(path)
+            else:
+                drafts.append(path.name)
         except ValueError as exc:
             raise ValueError(f"{path.name}：{exc}") from None
     output = Path(manifest).parent / "manual.html"
-    merge_reports.merge(sources, output)
+    if not ready:
+        raise ValueError("所选功能附件全部标有草稿，请在任务中替换为定稿后重试：" + "、".join(drafts))
+    merge_reports.merge(ready, output)
     html, _ = clean_merged_html.clean(output.read_text(encoding="utf-8"))
+    if drafts:
+        names = "、".join(escape(name) for name in drafts)
+        html = html.replace("</header>", f"<p>以下附件为草稿，待确认后收录：{names}</p></header>", 1)
     if clean_merged_html.verify(html):
         raise ValueError("合并后的 HTML 结构校验失败")
     output.write_text(html, encoding="utf-8")
