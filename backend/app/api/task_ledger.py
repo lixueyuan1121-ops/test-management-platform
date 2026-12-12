@@ -77,6 +77,7 @@ def digest_out(row, db=None):
                    .order_by(TaskDigestPublication.id.desc()).first()) if db else None
     deployment = db.get(TaskDigestDeployment, publication.id) if db and publication else None
     manual = db.get(TaskDigestManual, publication.id) if publication else None
+    manual_share = canonical_work_share_url(manual.short_url) if manual else None
     short_url = deployment.url if deployment and deployment.hosting == 'nami' and is_short_url(deployment.url) else None
     direct_url = deployment.url if deployment and deployment.hosting == 'nami_direct' and is_uploaded_html_url(deployment.url) else None
     work_share = canonical_work_share_url(deployment.url) if deployment and deployment.hosting == 'nami' else None
@@ -90,8 +91,8 @@ def digest_out(row, db=None):
             "public_short_path": f"/s/{publication.code}" if target else None,
             "verified_direct_url": target,
             "project_html_path": f"/d/{publication.code}" if publication else None,
-            "manual_url": manual.short_url if manual else None,
-            "manual_status": ("ready" if manual.short_url else "failed" if manual.error else "pending") if manual else "none",
+            "manual_url": (manual_share or manual.short_url) if manual else None,
+            "manual_status": ("ready" if manual_share else "failed" if manual.error else "pending") if manual else "none",
             "manual_error": manual.error if manual else None,
             "share_hosting": "nami" if share_url else None,
             "share_link_type": "work_share" if work_share else "short" if short_url else "direct" if direct_url else "pending" if publication else "none"}

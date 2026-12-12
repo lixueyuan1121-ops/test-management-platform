@@ -1,6 +1,7 @@
 """任务台账：旧数据、字段取值、筛选日报快照、发版幂等与权限回归。
 运行：cd backend && .venv/bin/python -m scripts.test_task_ledger
 """
+import hashlib
 import unittest
 import tempfile
 from pathlib import Path
@@ -311,14 +312,15 @@ class LedgerTests(unittest.TestCase):
             response = self.client.post('/api/task-ledger/digests/publish', json=body)
             self.assertEqual(response.status_code, 200, response.text)
             return response.json()['data']
-        short = 'https://manual.zhaomi.cn/'
+        short = 'https://work.n.cn/sharefile/p0123456789abcdef0123'
         direct = 'https://ns.chat.360.cn/zhaomi-so/client-up/manual/index.html'
         with (patch.object(manual.settings, 'NAMI_DEPLOY_ENABLED', True),
               patch.object(manual.nami_deploy, 'is_configured', return_value=True),
               patch.object(manual, 'merge_manual', return_value='<html>两章</html>') as merge,
               patch.object(manual.nami_deploy, 'deploy_html', return_value=direct) as upload,
-              patch.object(manual.nami_deploy, 'shorten_uploaded_url', return_value=short) as shorten,
-              patch.object(manual, 'verify_manual', side_effect=[manual.ManualError('校验失败'), None, None])):
+              patch.object(manual.nami_deploy, 'verify_public_html') as check_html,
+              patch.object(manual.nami_file_share, 'create_share', return_value=short) as share,
+              patch.object(manual.nami_file_share, 'verify_share', side_effect=[manual.nami_deploy.NamiDeployError('校验失败'), None]) as check_share):
             partial = publish(draft)
             self.assertEqual(partial['manual_status'], 'failed')
             self.assertIsNone(partial['manual_url'])
@@ -330,7 +332,27 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(publish(ready)['manual_status'], 'ready')
             merge.assert_called_once()
             upload.assert_called_once()
-            self.assertEqual(shorten.call_count, 2)
+            self.assertEqual(share.call_count, 2)
+            share.assert_called_with(direct)
+            checksum = hashlib.sha256('<html>两章</html>'.encode()).hexdigest()
+            check_html.assert_called_with(direct, checksum, manual.MAX_TOTAL + 5 * 1024 * 1024)
+            check_share.assert_called_with(short, direct)
+            # A legacy manual must migrate using the same upload. A failed attempt
+            # retains the old working link and a later retry publishes the Work share.
+            record = self.db.query(manual.TaskDigestManual).one()
+            legacy = 'https://manual.zhaomi.cn/'
+            record.short_url = legacy
+            self.db.commit()
+            check_html.side_effect = manual.nami_deploy.NamiDeployError('暂时无法验证')
+            failed = publish(ready)
+            self.assertEqual((failed['manual_url'], failed['manual_status']), (legacy, 'failed'))
+            self.assertEqual(share.call_count, 2)
+            check_html.side_effect = check_share.side_effect = None
+            migrated = publish(failed)
+            self.assertEqual((migrated['manual_url'], migrated['manual_status']), (short, 'ready'))
+            self.assertEqual(share.call_count, 3)
+            merge.assert_called_once()
+            upload.assert_called_once()
             history = self.client.get('/api/task-ledger/digests?project_id=1').json()['data']
             self.assertEqual(history[0]['manual_url'], short)
             attach(first['id'], '新版导出')

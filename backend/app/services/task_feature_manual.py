@@ -14,7 +14,7 @@ from sqlalchemy import func
 from app.core.config import settings
 from app.models.task import Task
 from app.models.task_digest import TaskDigestManual
-from app.services import nami_deploy
+from app.services import nami_deploy, nami_file_share
 
 BACKEND = Path(__file__).resolve().parents[2]
 MAX_TOTAL = 40 * 1024 * 1024
@@ -31,6 +31,10 @@ class ManualJob:
     sources: list
     upload_url: str | None
     html_hash: str | None
+
+
+def saved_upload(record):
+    return record.upload_url if record.html_hash and nami_deploy.is_uploaded_html_url(record.upload_url) else None
 
 
 def prepare_manual(db, publication, digest):
@@ -51,13 +55,14 @@ def prepare_manual(db, publication, digest):
     if record.source_hash != signature:
         record.source_hash = signature
         record.short_url = record.upload_url = record.html_hash = None
-    if record.short_url:
+    if nami_file_share.canonical_work_share_url(record.short_url):
         return None
     if sum(row.size for row in ordered) > MAX_TOTAL:
         record.error = "所选功能说明附件合计超过 40 MiB，请缩小日报范围或压缩内嵌图片"
         return None
     sources = []
-    if not record.upload_url:
+    direct = saved_upload(record)
+    if not direct:
         files = dict(query.with_entities(Task.id, Task.feature_html).all())
         for row in ordered:
             data = files.get(row.id)
@@ -66,7 +71,7 @@ def prepare_manual(db, publication, digest):
                 return None
             sources.append((row.feature_html_name, data))
     record.error = None
-    return ManualJob(publication.id, signature, sources, record.upload_url, record.html_hash)
+    return ManualJob(publication.id, signature, sources, direct, record.html_hash)
 
 
 def merge_manual(sources):
@@ -99,13 +104,6 @@ def merge_manual(sources):
         return (root / "manual.html").read_text(encoding="utf-8")
 
 
-def verify_manual(url, expected_hash):
-    try:
-        nami_deploy.verify_short_html(url, expected_hash, MAX_TOTAL + 5 * 1024 * 1024)
-    except nami_deploy.NamiDeployError as exc:
-        raise ManualError(str(exc)) from exc
-
-
 def publish_manual(db, job):
     direct, checksum, short_url, error = job.upload_url, job.html_hash, None, None
     try:
@@ -116,9 +114,13 @@ def publish_manual(db, job):
             raise ManualError("服务端 HTML 发布服务未配置，请联系管理员后重试")
         if not direct:
             direct = nami_deploy.deploy_html(html, prefer_shortlink=False)
-        short = nami_deploy.shorten_uploaded_url(direct)
-        verify_manual(short, checksum)
-        short_url = short
+        nami_deploy.verify_public_html(direct, checksum, MAX_TOTAL + 5 * 1024 * 1024)
+        share = nami_file_share.create_share(direct)
+        nami_file_share.verify_share(share, direct)
+        short_url = share
+    except nami_deploy.NamiMissingReport:
+        direct = checksum = None
+        error = "已上传的手册缺失或内容不匹配，请重试生成手册"
     except ManualError as exc:
         error = str(exc)
     except subprocess.TimeoutExpired:
@@ -126,8 +128,10 @@ def publish_manual(db, job):
     except (OSError, ValueError, nami_deploy.NamiDeployError, requests.RequestException):
         error = "手册短链发布或访问校验失败，请稍后重试"
     record = db.get(TaskDigestManual, job.publication_id, populate_existing=True, with_for_update=True)
-    if record and record.source_hash == job.source_hash and not record.short_url:
-        if direct:
+    if record and record.source_hash == job.source_hash and not nami_file_share.canonical_work_share_url(record.short_url):
+        if short_url or saved_upload(record) == job.upload_url:
             record.upload_url, record.html_hash = direct, checksum
-        record.short_url, record.error = short_url, error
+            record.error = error
+            if short_url:
+                record.short_url = short_url
     db.commit()
