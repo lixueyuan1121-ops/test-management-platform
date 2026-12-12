@@ -21,7 +21,7 @@ function dialog(role = 'member', overrides = {}) {
     digestShareText: (_draft, url) => url, navigator: { clipboard: { writeText: async text => calls.push(text) } },
   }
   Object.assign(ctx, overrides)
-  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink, copyShareUrl };', ctx)
+  runInNewContext(script + '\nthis.view = { draft, tab, restore, save, publish, exportDraft, shareUrl, copyLink, copyShareUrl, summaryVisible, summaryText, closeSummary, copying };', ctx)
   return { ...ctx.view, calls }
 }
 const report = { id: 10, project_id: 1, author_id: 1, author_name: '同事', task_ids: [],
@@ -145,4 +145,67 @@ test('copy release content uses the rewritten edition and keeps the correct shar
   resolve('过期文案')
   await copying
   assert.deepEqual(stale.calls, [])
+})
+
+const savedRelease = {
+  ...report, share_hosting: 'nami', share_link_type: 'work_share',
+  share_path: 'https://work.n.cn/sharefile/p0123456789abcdef0123', project_html_path: '/d/Abcd1234efgh5678',
+  manual_status: 'ready', manual_url: 'https://work.n.cn/sharefile/p123456789abcdef01234',
+  content: '## 3.50.0 版本更新说明\n1. **任务搜索**\n   从搜索结果打开任务。',
+}
+
+test('publish immediately opens the saved summary, then renders the rewritten text without copying', async () => {
+  let finish, started
+  const ready = new Promise(resolve => { started = resolve })
+  const view = dialog('admin', { digestShareText, getDigestReleaseCopy: () => {
+    started()
+    return new Promise(resolve => { finish = resolve })
+  } })
+  await view.restore(savedRelease)
+  assert.equal(view.summaryVisible.value, false)
+  const pending = view.publish()
+  await ready
+  assert.equal(view.summaryVisible.value, true)
+  assert.equal(view.copying.value, true)
+  assert.match(view.summaryText.value, /从搜索结果打开任务/)
+  finish('1. 任务搜索\n   输入关键词就能找到此前的任务。')
+  await pending
+  assert.equal(view.copying.value, false)
+  assert.match(view.summaryText.value, /输入关键词就能找到此前的任务/)
+  assert.ok(view.summaryText.value.includes(savedRelease.share_path))
+  assert.ok(view.summaryText.value.includes(savedRelease.manual_url))
+  assert.deepEqual(view.calls, ['publish'])
+})
+
+test('summary survives a rewrite failure and never advertises a pending manual', async () => {
+  const view = dialog('admin', { digestShareText, getDigestReleaseCopy: async () => { throw Error('offline') } })
+  await view.restore({ ...savedRelease, manual_status: 'failed' })
+  await view.publish()
+  assert.equal(view.summaryVisible.value, true)
+  assert.match(view.summaryText.value, /从搜索结果打开任务/)
+  assert.ok(!view.summaryText.value.includes(savedRelease.manual_url))
+  await view.copyLink()
+  assert.deepEqual(view.calls, ['publish'])
+})
+
+test('dismissing the preview discards a late rewrite and a failed publication never opens it', async () => {
+  let started, finish
+  const ready = new Promise(resolve => { started = resolve })
+  const view = dialog('admin', { digestShareText, getDigestReleaseCopy: (_code, signal) => {
+    started(signal)
+    return new Promise(resolve => { finish = resolve })
+  } })
+  await view.restore(savedRelease)
+  const pending = view.publish()
+  const signal = await ready
+  view.closeSummary()
+  assert.equal(signal.aborted, true)
+  finish('已经关闭的文案')
+  await pending
+  assert.equal(view.summaryVisible.value, false)
+  assert.ok(!view.summaryText.value.includes('已经关闭的文案'))
+  const failed = dialog('admin', { publishTaskDigest: async () => { throw Error('publish failed') } })
+  await failed.restore(savedRelease)
+  await assert.rejects(failed.publish(), /publish failed/)
+  assert.equal(failed.summaryVisible.value, false)
 })

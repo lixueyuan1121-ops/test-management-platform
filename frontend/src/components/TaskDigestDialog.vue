@@ -47,6 +47,15 @@
       <el-button v-if="!readOnly" type="success" :disabled="loading || saving || !draft.content" :loading="publishing" @click="publish">{{ currentPublication && (!shareUrl || manualIncomplete) ? '重试发布' : currentPublication && officialUrl && !workShareUrl ? '重试生成分享链接' : '发布 HTML 报告' }}</el-button>
       <el-button v-if="!readOnly" type="primary" :disabled="loading || publishing || !draft.content" :loading="saving" @click="save">保存日报</el-button>
     </template>
+    <el-dialog :model-value="summaryVisible" title="版本发布内容小结" width="min(680px, 92vw)" append-to-body @update:model-value="closeSummary">
+      <el-input :model-value="summaryText" type="textarea" readonly :rows="12" aria-label="版本发布内容小结" />
+      <p v-if="copying" role="status">正在整理精简文案…</p>
+      <el-alert v-if="manualIncomplete" :title="draft.manual_error || '功能手册链接待重试，暂不能复制完整发布内容。'" type="warning" :closable="false" />
+      <template #footer>
+        <el-button @click="closeSummary">关闭</el-button>
+        <el-button type="primary" :disabled="copying || manualIncomplete" @click="copyText(summaryText, '发布内容已复制')">复制发布内容</el-button>
+      </template>
+    </el-dialog>
     <el-dialog :model-value="!!manualCopy" title="手动复制发布内容" width="min(560px, 92vw)" append-to-body @close="manualCopy = ''">
       <el-input :model-value="manualCopy" type="textarea" readonly :rows="9" @focus="$event.target.select()" />
     </el-dialog>
@@ -77,9 +86,10 @@ const readOnly = computed(() => {
   return role !== 'admin' && (role !== 'member' || (!!draft.id && draft.author_id !== auth.user?.id))
 })
 let copyController, generationController
+let disposed = false
 const copying = ref(false)
 const generationStatus = ref('正在准备总结…')
-onBeforeUnmount(() => { copyController?.abort(); generationController?.abort() })
+onBeforeUnmount(() => { disposed = true; copyController?.abort(); generationController?.abort() })
 const publishing = ref(false), publishedSnapshot = ref('')
 const loading = ref(false), saving = ref(false), error = ref(''), savedAt = ref(''), tab = ref('edit')
 const history = ref([]), historyVisible = ref(false), historyLoading = ref(false), historyError = ref(false)
@@ -100,23 +110,43 @@ const shareUrl = computed(() => workShareUrl.value || officialUrl.value || platf
   (currentPublication.value && draft.share_link_type === 'short' ? draft.share_path : ''))
 const manualIncomplete = computed(() => ['failed', 'pending'].includes(draft.manual_status))
 const manualCopy = ref('')
-async function copyLink() {
-  if (!shareUrl.value || manualIncomplete.value || publishing.value || copying.value) return
+const summaryVisible = ref(false), summaryText = ref('')
+function closeSummary() {
+  summaryVisible.value = false
+  copyController?.abort()
+}
+function copyLink() {
+  if (manualIncomplete.value || copying.value) return
+  return prepareReleaseContent(false)
+}
+async function prepareReleaseContent(preview) {
+  if (!shareUrl.value || publishing.value || disposed) return
   const url = shareUrl.value, path = draft.project_html_path, original = snapshot()
   const code = /^\/d\/([A-Za-z0-9_-]+)$/.exec(path || '')?.[1]
+  const content = { ...draft, manual_url: manualIncomplete.value ? null : draft.manual_url }
+  const controller = new AbortController()
+  copyController?.abort()
+  copyController = controller
+  if (preview) {
+    summaryText.value = digestShareText(content, url)
+    summaryVisible.value = true
+  }
   copying.value = true
-  copyController = new AbortController()
   try {
     let body, fallback = false
     if (code) {
-      try { body = await getDigestReleaseCopy(code, copyController.signal) }
+      try { body = await getDigestReleaseCopy(code, controller.signal) }
       catch { fallback = true }
     }
-    if (copyController.signal.aborted || snapshot() !== original || url !== shareUrl.value ||
-        path !== draft.project_html_path || manualIncomplete.value || publishing.value) return
+    if (controller.signal.aborted || snapshot() !== original || url !== shareUrl.value ||
+        path !== draft.project_html_path || publishing.value) return
     if (fallback) ElMessage.warning('文案改写暂不可用，本次使用日报中已保存的逐项说明')
-    await copyText(digestShareText(draft, url, body), '发布内容已复制')
-  } finally { copying.value = false }
+    const text = digestShareText(content, url, body)
+    if (preview) summaryText.value = text
+    else if (!manualIncomplete.value) await copyText(text, '发布内容已复制')
+  } finally {
+    if (copyController === controller) copying.value = false
+  }
 }
 async function copyShareUrl() {
   if (workShareUrl.value && !publishing.value) await copyText(workShareUrl.value, '分享链接已复制')
@@ -126,12 +156,14 @@ async function copyText(text, message) {
     await navigator.clipboard.writeText(text)
     ElMessage.success(message)
   } catch {
-    manualCopy.value = text
+    if (summaryVisible.value) ElMessage.warning('请选中小结文字后手动复制')
+    else manualCopy.value = text
   }
 }
 async function publish() {
-  if (readOnly.value) return
+  if (readOnly.value || publishing.value) return
   if (!draft.title.trim() || !draft.content.trim() || !draft.report_date) { ElMessage.warning('请填写日期、标题和正文'); return }
+  closeSummary()
   publishing.value = true
   const data = { ...draft }
   const requestedSnapshot = snapshot()
@@ -151,6 +183,7 @@ async function publish() {
     else if (result.share_link_type === 'direct') ElMessage.warning('分享链接暂不可用，可复制官方 HTML 直链')
     else ElMessage.success('HTML 报告已发布')
   } finally { publishing.value = false }
+  if (currentPublication.value) await prepareReleaseContent(true)
 }
 async function allowDiscard() {
   if (!draft.content || snapshot() === savedSnapshot) return true
@@ -189,6 +222,7 @@ async function showHistory() {
 }
 async function restore(row) {
   if (!await allowDiscard()) return
+  closeSummary()
   Object.assign(draft, row); savedSnapshot = snapshot(); publishedSnapshot.value = (row.share_path || row.share_link_type === 'pending') ? snapshot() : ''; savedAt.value = ''; error.value = ''; historyVisible.value = false
   tab.value = readOnly.value ? 'preview' : 'edit'
 }
