@@ -26,7 +26,7 @@ import { dirname, join } from "node:path";
 import { createGuiCore } from "./gui-mcp/gui-core.mjs";
 import { runScript } from "./step-executor.mjs";
 import { run as apiRun } from "./api-executor.mjs";
-import { pollPerfOnce, uploadLocalSessions } from "./perf-collect.mjs";
+import { collectorDirectory, pollPerfOnce, uploadLocalSessions } from "./perf-collect.mjs";
 import { existsSync } from "node:fs";
 import { resetOrBlock } from "./reset-home.mjs";
 import { summarizeBatch } from "./runner-summary.mjs";
@@ -87,10 +87,10 @@ const EMPTY_MCP_CONFIG = join(dirname(fileURLToPath(import.meta.url)), "gui-mcp"
 const DRY          = process.argv.includes("--dry");
 const RESET_BETWEEN_CASES = (process.env.RESET_BETWEEN_CASES ?? "1") !== "0";  // 用例间 reload 复位(默认开)
 
-// perf 采集引擎目录:分发包内 nami-perfdog 与 runner 同目录 → 优先自身;开发环境回落源码路径。
+// 采集器随分发包升级，不依赖打包机的源码目录。
 const __rdir = dirname(fileURLToPath(import.meta.url));
 const RUNTIME_FINGERPRINT = runtimeFingerprint();
-const PERFDOG_DIR  = process.env.PERFDOG_DIR || (existsSync(join(__rdir, "nami-perfdog.mjs")) ? __rdir : "D:/git/test/nami-perfdog");
+const PERFDOG_DIR = collectorDirectory(__rdir, process.env.PERFDOG_DIR, console.warn);
 const SESSIONS_DIR = join(PERFDOG_DIR, "sessions");
 const REPORT_SET_ID = process.env.REPORT_SET_ID ? Number(process.env.REPORT_SET_ID) : null;
 
@@ -868,7 +868,9 @@ async function tick() {
 async function main() {
   log(`runner 启动 base=${BASE_URL} runner=${RUNNER_ID} dry=${DRY} gui_ai_engine=${GUI_AI_ENGINE}`);
   if (!RUNNER_TOKEN) log("警告: 未设置 RUNNER_TOKEN");
-  log(`perf 采集就绪 perfdog=${PERFDOG_DIR}`);
+  log(existsSync(join(PERFDOG_DIR, "nami-perfdog.mjs"))
+    ? "perf 采集就绪 perfdog=" + PERFDOG_DIR
+    : "perf 采集器缺失，请用标准脚本启动以检查更新");
   if (mdTasks) {
     // 把关键开关一次性打出来：排障时第一眼看这里，不用去翻 .env 猜哪个没生效
     log(`md 任务已启用 groups=${MD_GROUPS_DIR} runtime=${MD_RUNTIME_DIR} `
@@ -949,6 +951,10 @@ if (process.argv.includes('--verify-import')) {
     process.send({ type: "result", result }, () => process.exit(0));
   });
 } else if (process.argv.includes("--check")) {
+  if (!existsSync(join(PERFDOG_DIR, "nami-perfdog.mjs"))) {
+    console.error("缺少采集器，请用 run.cmd 或 run.sh 更新功能 Runner");
+    process.exit(1);
+  }
   log("runner 启动检查通过：模块加载正常，未连接平台、未执行任务");
 } else if (process.argv.includes("--update")) {
   const dir = dirname(fileURLToPath(import.meta.url));

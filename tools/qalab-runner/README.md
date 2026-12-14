@@ -33,7 +33,10 @@ qalab 平台(FastAPI)          runner.mjs(node,执行队列默认 1s，探测/pe
 - `gui-mcp/selectors.json` —— 语义选择器注册表(用法/更新见 `gui-mcp/README.md`)。
 - `.mcp.json` —— 注册 gui server(供 `claude -p` 加载)。
 - `cases/example-gui-login.json` —— 样例 GUI 用例 payload。
-- `run.sh`(Mac/Linux)/ `run.cmd`(Windows)—— 启动脚本;或直接 `node runner.mjs`。
+- Windows 双击 `run.cmd`，Mac 在原目录执行 `bash run.sh`。这两个入口会在启动时检查版本并自动更新。直接运行 `node runner.mjs` 或 `run-local.cmd` 会跳过更新。
+- 性能采集器、报表模块和图表资源随功能 Runner 分发。保留原有 `.env`，`PERFDOG_DIR` 可留空。指定目录仍有效时优先使用，失效时回退到内置采集器。正在运行的旧进程请等任务完成后正常重启。不要同时开启多个功能 Runner。
+- 长监控支持 Windows 和 macOS。Mac 按 `NAMICLAW_EXE` 对应的 .app 统计进程，未指定时匹配常见的纳米 Work 应用名。CPU 使用系统 ps 的加权百分比除以逻辑核心数，内存取 RSS 总和。Mac 不提供 GPU、冷启动、热启动和退出探测。采集前请保持纳米 Work 运行。建议 Node 22 或更高版本。
+- 维护者打包时先暂存需要发布的源码，再执行 `python -B scripts/pack_runner.py` 或 `pack-runner.bat`，最后提交 `frontend/dist/qalab-runner.zip`。初装包只从 Git 暂存区读取文件，`--check` 可核对内容。
 - `platform/` —— **历史存档**:平台侧参考代码**已并入后端**(`backend/app/api/exec_queue.py` 等),勿重复并入;详见 `platform/已并入-勿重复并入.md`。
 
 ## 对话测评执行器(eval/)

@@ -6,6 +6,7 @@ evidence/
 *.png
 .record-outbox/
 pending-reports/
+sessions/
 
 *.encoding-backup
 md-pending-reports/

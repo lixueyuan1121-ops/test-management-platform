@@ -1,6 +1,17 @@
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, statSync, existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
+
+// Existing valid overrides remain useful for local development. A stale path
+// from another machine must not override the collector delivered by QALab.
+export function collectorDirectory(root, configured, log = () => {}) {
+  if (configured?.trim()) {
+    const override = resolvePath(root, configured.trim());
+    if (existsSync(join(override, "nami-perfdog.mjs"))) return override;
+    log("PERFDOG_DIR 无有效采集器，改用 Runner 自带版本");
+  }
+  return root;
+}
 
 const enc = encodeURIComponent;
 
@@ -39,18 +50,22 @@ export function readSession(dir) {
   return { dir, meta, samples: decimate(ndjson(join(dir, "samples.ndjson"))), events: ndjson(join(dir, "events.ndjson")) };
 }
 
-// 跑一次 perfdog run，返回新增（或最新）session 目录。beforeDirs 由调用方在 spawn 前算好。
+// 只认本次新产生的 session。采集失败时绝不回传旧结果。
 // interactive=true（冷启动/对话等）：stdin/stdout 接管道，把 perfdog 的回车提示搬到平台——
 //   捕获 stdout 的提示行上报，轮询平台 signal_seq 到点就往 stdin 写 \n；平台 canceled 则 kill。
 export function runPerfdog(ctx, args, beforeDirs, runId, interactive) {
   return new Promise((resolve, reject) => {
-    const child = spawn("node", ["nami-perfdog.mjs", "run", ...args], {
+    const entry = resolvePath(ctx.PERFDOG_DIR, "nami-perfdog.mjs");
+    if (!existsSync(entry)) throw new Error("缺少 nami-perfdog.mjs，请通过 run.cmd 或 run.sh 更新功能 Runner");
+    const child = spawn(process.execPath, [entry, "run", ...args], {
       cwd: ctx.PERFDOG_DIR,
       stdio: interactive ? ["pipe", "pipe", "inherit"] : "inherit",
     });
-    child.on("error", reject);
-
     let pump = null;
+    child.once("error", (err) => {
+      if (pump) clearInterval(pump);
+      reject(err);
+    });
     if (interactive) {
       let lastSeq = 0;          // 已消费到的平台信号序号
       let curPrompt = null;     // 当前已上报的提示（去重）
@@ -86,13 +101,14 @@ export function runPerfdog(ctx, args, beforeDirs, runId, interactive) {
       }, 1500);
     }
 
-    child.on("exit", (code) => {
+    child.once("close", (code, signal) => {
       if (pump) clearInterval(pump);
-      const after = listSessionDirs(ctx.SESSIONS_DIR);
-      const fresh = after.filter((d) => !beforeDirs.has(d));
-      const pool = fresh.length ? fresh : after;
-      const pick = pool.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-      resolve({ code, dir: pick });
+      if (code !== 0) return reject(new Error("采集器退出异常 " + (signal || code)));
+      try {
+        const fresh = listSessionDirs(ctx.SESSIONS_DIR).filter((d) => !beforeDirs.has(d));
+        if (fresh.length !== 1) throw new Error("未找到唯一的新采集会话");
+        resolve({ code, dir: fresh[0] });
+      } catch (err) { reject(err); }
     });
   });
 }
@@ -126,6 +142,8 @@ export async function pollPerfOnce(ctx, { runPerfdog: injectedRun } = {}) {
       if (check.status === "canceled") { ctx.log(`采集 #${job.run_id} 已被取消，跳过回传`); continue; }
       const sess = dir ? readFn(dir) : null;
       if (!sess) throw new Error("未找到采集产物 session");
+      if (sess.meta.scenario !== job.scenario || sess.meta.variant !== job.variant)
+        throw new Error("采集会话与任务场景或标识不一致");
       await ctx.api("PATCH", `/api/perf/queue/${job.run_id}?runner=${enc(ctx.RUNNER_ID)}`, {
         outcome: sess.meta.outcome, meta: sess.meta, samples: sess.samples, events: sess.events,
       });

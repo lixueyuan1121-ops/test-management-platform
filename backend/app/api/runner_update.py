@@ -20,27 +20,16 @@ from starlette.responses import StreamingResponse
 
 from app.core.deps import require_runner_ctx
 from app.schemas.common import ok
+from app.services.runner_files import (
+    EXCLUDE_DIRS as _EXCLUDE_DIRS, EXCLUDE_FILES as _EXCLUDE_FILES,
+    PERF_FILES, SHARED_RUNTIME, include_file,
+)
 
 router = APIRouter(prefix="/api/runner", tags=["runner-update"])
 
 # 仓库根 = backend/app/api/runner_update.py 往上四级（api→app→backend→repo_root）
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _RUNNER_DIR = os.path.join(_REPO_ROOT, "tools", "qalab-runner")
-
-# 排除规则：目录名（任意层级命中即剪枝）与文件名模式
-# eval(对话测评执行器)随包分发——设备切换等能力靠升级包送达执行机;
-# 其下机器私有/运行产物目录必须剪掉:accounts(登录态 storageState,覆盖=所有账号掉登录)、
-# output/screenshots/logs(运行产物)、test(测试代码,执行机不需要)。
-_EXCLUDE_DIRS = {"node_modules", "evidence", "cases", "platform", "__pycache__", ".git", ".remember",
-                 "accounts", "output", "screenshots", "logs", "test", ".record-outbox", "md-runs", "md-pending-reports"}
-# 启动脚本走人工分发、.mjs 走升级通道：run.cmd/run.sh 内含用户手工填入的
-# RUNNER_TOKEN 等本机配置，若进包会被 Expand-Archive -Force 用占位版覆盖 → 静默 401。
-_EXCLUDE_FILES = {
-    ".env", ".DS_Store", "selectors.json.bak", ".runner-version",
-    "run.sh", "run.cmd", "run-eval.sh", "run-eval.cmd",
-}
-_EXCLUDE_SUFFIXES = (".test.mjs", ".zip", ".log", ".encoding-backup")
-
 
 def _ensure_runner_dir() -> None:
     """分发目录不存在时报 503,避免静默返回空哈希/空 zip(docker 只打包 backend/ 时会踩中)。"""
@@ -54,14 +43,15 @@ def _iter_bundle_files():
     for root, dirs, files in os.walk(_RUNNER_DIR):
         dirs[:] = [d for d in dirs if d not in _EXCLUDE_DIRS]
         for fn in files:
-            if fn in _EXCLUDE_FILES or fn.endswith(_EXCLUDE_SUFFIXES):
-                continue
             ap = os.path.join(root, fn)
-            rp = os.path.relpath(ap, _RUNNER_DIR)
-            out.append((ap, rp))
+            rp = os.path.relpath(ap, _RUNNER_DIR).replace(os.sep, "/")
+            if not os.path.islink(ap) and include_file(rp):
+                out.append((ap, rp))
+    if PERF_FILES - {rp for _, rp in out}:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="缺少 Runner 性能采集组件")
     # A single runtime is used by the backend exporter and by distributed runners.
     runtime = os.path.join(os.path.dirname(os.path.dirname(__file__)), "services", "playwright_runtime.mjs")
-    target = "gui-mcp/playwright-runtime.mjs"
+    target = SHARED_RUNTIME
     out = [(ap, rp) for ap, rp in out if rp.replace(os.sep, "/") != target]
     out.append((runtime, target))
     out.sort(key=lambda t: t[1])

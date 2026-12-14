@@ -57,7 +57,8 @@ class RunnerDistributionTests(unittest.TestCase):
             shutil.copyfile(ROOT / rel, target)
         # Verify private local data is excluded even when present on the server.
         for rel in ('.env', '.runner-version', 'eval/.env', 'eval/accounts/user.json',
-                    'evidence/result.json', 'gui-mcp/node_modules/private.txt'):
+                    'evidence/result.json', 'gui-mcp/node_modules/private.txt', 'sessions/old/meta.json',
+                    'pending-reports/old.json', '.env.local', 'hosts-groups/local.hosts'):
             target = source / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('PRIVATE_FIXTURE', encoding='utf-8')
@@ -89,7 +90,7 @@ class RunnerDistributionTests(unittest.TestCase):
 
     def node(self, target, *args):
         result = subprocess.run(
-            [NODE, '--import', str(self.guard), *map(str, args)], cwd=target,
+            [NODE, '--import', self.guard.as_uri(), *map(str, args)], cwd=target,
             env={**os.environ, 'BASE_URL': 'http://127.0.0.1:1',
                  'RUNNER_TOKEN': 'offline-test', 'RUNNER_ID': 'offline-test'},
             capture_output=True, text=True, encoding='utf-8', timeout=30,
@@ -103,6 +104,7 @@ class RunnerDistributionTests(unittest.TestCase):
             names = archive.namelist()
             self.assertEqual(len(names), len(set(names)))
             for rel in ('runner.mjs', 'step-executor.mjs', 'self-update.mjs',
+                        'nami-perfdog.mjs', 'report-logic.mjs', 'vendor/uplot.js', 'vendor/uplot.css',
                         'codex-engine.mjs', 'execution-timing.mjs', 'replay-draft.mjs',
                         'gui-mcp/runtime-loader.mjs', 'gui-mcp/selectors.json',
                         'eval/src/workbuddy-runner.js', 'eval/src/desktop-runner.js',
@@ -132,12 +134,14 @@ class RunnerDistributionTests(unittest.TestCase):
             'run.sh': '#!/bin/bash\nexport RUNNER_ID=device-a\n',
             'eval/accounts/user.json': '{"local": "login-state"}',
             'evidence/result.json': '{"local": "evidence"}',
+            'sessions/old/meta.json': '{"local": "perf"}',
         }
         for rel, value in preserved.items():
             file = target / rel
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(value.encode())
         (target / 'runner.mjs').write_text('// previous version\n', encoding='utf-8')
+        (target / 'nami-perfdog.mjs').unlink()
         # Mock just the version/bundle responses; use the real updater + OS unzip.
         driver = self.root / 'update-test.mjs'
         driver.write_text('''
@@ -162,6 +166,7 @@ assert.equal(calls.length, 3);
 ''', encoding='utf-8')
         self.node(target, driver, target, self.zip_path)
         self.assertEqual((target / '.runner-version').read_text().strip(), 'fixture-version')
+        self.assertEqual((target / 'nami-perfdog.mjs').read_bytes(), (RUNNER / 'nami-perfdog.mjs').read_bytes())
         for rel, value in preserved.items():
             self.assertEqual((target / rel).read_bytes(), value.encode(), rel)
         self.assertIn('启动检查通过', self.node(target, 'runner.mjs', '--check'))
