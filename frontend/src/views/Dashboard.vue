@@ -37,24 +37,20 @@
 
       <div class="team-grid">
         <section class="surface roster">
-          <header class="card-head"><h2>成员工作分布</h2><small>{{ summary.people }} 位成员</small></header>
-          <div class="legend"><span><i class="active"></i>正在做</span><span><i class="done"></i>近 7 天完成</span></div>
+          <header class="card-head"><h2>成员工作分布</h2><small>功能测试 · {{ summary.people }} 位成员</small></header>
           <p v-if="!members.length" class="muted">当前项目暂无已启用成员</p>
           <div v-else class="roster-scroll">
-            <button v-for="{ member: m, counts } in workloads" :key="memberKey(m)" class="person" :aria-label="'查看' + m.name + '的工作'"
-              :aria-describedby="'work-kinds-' + memberKey(m)" :aria-pressed="focusMember === m" @click="focus(m)">
+            <button v-for="{ member: m, active, recent } in workloads" :key="memberKey(m)" class="person" :aria-label="'查看' + m.name + '的工作'"
+              :aria-describedby="'task-counts-' + memberKey(m)" :aria-pressed="focusMember === m" @click="focus(m)">
               <span class="name">{{ m.name }}</span>
-              <span class="track" :title="'正在做 ' + m.active.length + ' 项，近 7 天完成 ' + m.recent.length + ' 项'">
-                <i class="active" :style="{width: m.active.length / peak * 100 + '%'}"></i><i class="done" :style="{width:m.recent.length / peak * 100 + '%'}"></i>
+              <span class="track" :title="`功能测试：正在做 ${active} 项，近 7 天完成 ${recent} 项`">
+                <i class="active" :style="{ width: active / peak * 100 + '%' }"></i>
+                <i class="done" :style="{ width: recent / peak * 100 + '%' }"></i>
               </span>
-              <b>{{ loadOf(m) }}</b><el-icon><ArrowRight /></el-icon>
-              <span class="work-kinds" :id="'work-kinds-' + memberKey(m)">
-                <template v-if="m.active.length">
-                  <span>正在做</span>
-                  <ActivityKindBadge v-if="counts.task" kind="task" :count="counts.task" />
-                  <ActivityKindBadge v-if="counts.eval" kind="eval" :count="counts.eval" />
-                </template>
-                <span v-else>暂无进行中的工作</span>
+              <b>{{ active + recent }}</b><el-icon><ArrowRight /></el-icon>
+              <span class="legend" :id="'task-counts-' + memberKey(m)">
+                <span><i class="active"></i>正在做 {{ active }}</span>
+                <span><i class="done"></i>近 7 天完成 {{ recent }}</span>
               </span>
             </button>
           </div>
@@ -68,6 +64,10 @@
             </div>
           </header>
           <div v-if="focusMember" class="stream">
+            <div v-if="detailTab === 'recent' && focusMember.recent.length" class="recent-counts">
+              <ActivityKindBadge kind="task" :count="taskCount(focusMember.recent)" />
+              <ActivityKindBadge kind="eval" :count="recentEvaluations" />
+            </div>
             <MemberActivityList :key="memberKey(focusMember) + detailTab" :items="focusMember[detailTab]" :project-id="pid" :recent="detailTab === 'recent'" />
           </div>
           <p v-else class="muted">暂无成员动态</p>
@@ -117,15 +117,16 @@ const loading = ref(true), error = ref('')
 const selected = ref(null), detailTab = ref('active'), drill = ref(null)
 const summary = computed(() => summarizeActivity(board.value))
 const members = computed(() => board.value?.members || [])
-const workloads = computed(() => members.value.map(member => {
-  const counts = { task: 0, eval: 0 }
-  for (const item of member.active) counts[item.kind]++
-  return { member, counts }
-}))
-const loadOf = member => member.active.length + member.recent.length
-const peak = computed(() => Math.max(1, ...members.value.map(loadOf)))
+const taskCount = items => items.filter(item => item.kind === 'task').length
+const workloads = computed(() => members.value.map(member => ({
+  member,
+  active: taskCount(member.active),
+  recent: taskCount(member.recent),
+})))
+const peak = computed(() => Math.max(1, ...workloads.value.map(row => row.active + row.recent)))
 const memberKey = member => String(member.user_id ?? 'unassigned')
 const focusMember = computed(() => members.value.find(m => memberKey(m) === selected.value) || members.value[0])
+const recentEvaluations = computed(() => focusMember.value?.recent.filter(item => item.kind === 'eval').length ?? 0)
 const projectName = computed(() => projects.value.find(p => p.id === pid.value)?.name)
 const links = [
   { path: '/tasks', name: '任务分配', icon: List }, { path: '/eval-tasks', name: '对话测评', icon: Monitor },
@@ -215,14 +216,14 @@ a:hover { text-decoration:underline; }
 .snapshot footer svg { color:#f9c57c; }
 .card-head small,.legend,.muted { color:var(--tech-muted); font-size:12px; }
 .legend,.legend span,.shortcuts a { display:flex; align-items:center; }
-.legend { gap:16px; margin:12px 0; }
+.legend { grid-column:2 / -1; flex-wrap:wrap; gap:4px 14px; }
 .legend span,.shortcuts a { gap:6px; }
 .active { background:var(--board-task); }
 .done { background:var(--board-eval); }
-.roster-scroll { max-height:240px; overflow-y:auto; }
+.roster-scroll { margin-top:12px; max-height:240px; overflow-y:auto; }
 .person { width:100%; border:0; border-radius:7px; padding:9px 8px; background:transparent; color:var(--tech-text); display:grid; align-items:center; grid-template-columns:minmax(50px,22%) 1fr 30px 12px; gap:8px; }
 .person[aria-pressed=true],.person:hover { background:var(--tech-panel-2); }
-.work-kinds { grid-column:2 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; color:var(--tech-muted); font-size:12px; }
+.recent-counts { display:flex; gap:8px; margin-bottom:12px; }
 .name { text-align:left; font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .track { display:flex; height:9px; border-radius:6px; overflow:hidden; background:var(--tech-line); }
 .track i { height:100%; }
