@@ -19,6 +19,10 @@
           <el-option label="待分配" value="__unset" />
           <el-option v-for="m in taskAssigneeOptions(members)" :key="m.user_id" :label="m.name" :value="m.user_id" />
         </el-select>
+        <el-select v-if="isApp" v-model="filters.subProduct" clearable filterable placeholder="子产品" aria-label="筛选子产品" style="width:190px">
+          <el-option label="未指定子产品" value="__unset" />
+          <el-option v-for="product in subProducts" :key="product" :label="product" :value="product" />
+        </el-select>
         <el-select v-model="filters.version" multiple collapse-tags collapse-tags-tooltip clearable filterable placeholder="归属版本" aria-label="筛选归属版本" style="width:180px"><el-option label="未填写版本" value="__unset" /><el-option v-for="v in versions" :key="v" :label="v" :value="v" /></el-select>
         <el-select v-model="filters.risk" clearable placeholder="风险等级" aria-label="筛选风险等级" style="width:150px"><el-option label="未评估" value="__unset" /><el-option v-for="(m,k) in RISK_META" :key="k" :label="m.label" :value="k" /></el-select>
         <el-select v-model="filters.priority" multiple collapse-tags collapse-tags-tooltip clearable placeholder="优先级" aria-label="筛选优先级" style="width:140px"><el-option v-for="p in ['p0','p1','p2','p3']" :key="p" :label="p.toUpperCase()" :value="p" /></el-select>
@@ -114,6 +118,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="assigned_date" label="日期" width="110" />
+        <el-table-column v-if="isApp" prop="sub_product" label="子产品" width="175" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.sub_product || '—' }}</template>
+        </el-table-column>
         <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="developer" label="开发负责人" width="100" />
         <el-table-column label="需求文档" width="90">
@@ -189,6 +196,11 @@
         </el-form-item>
         <el-form-item label="需求文档"><el-input v-model="form.requirement_url" placeholder="http://..." /></el-form-item>
         <el-form-item label="开发负责人"><el-input v-model="form.developer" placeholder="开发人员姓名" /></el-form-item>
+        <el-form-item v-if="isApp" label="子产品">
+          <el-select v-model="form.sub_product" clearable filterable :value-on-clear="null" placeholder="选择子产品（可选）" style="width:100%">
+            <el-option v-for="product in subProducts" :key="product" :label="product" :value="product" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="模块"><el-input v-model="form.module" /></el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" style="width:100%">
@@ -239,6 +251,7 @@
             顺延自 {{ (detail.row.assigned_date || '').slice(5) }}
           </el-tag>
         </p>
+        <p v-if="isApp" class="d-row"><span class="d-k">子产品</span>{{ detail.row.sub_product || '—' }}</p>
         <p class="d-row"><span class="d-k">模块</span> {{ detail.row.module || '—' }}</p>
         <p class="d-row"><span class="d-k">开发</span> {{ detail.row.developer || '—' }}</p>
         <p class="d-row"><span class="d-k">优先级</span> {{ (detail.row.priority || '').toUpperCase() || '—' }}</p>
@@ -284,7 +297,7 @@ import '@/styles/workspace-overlays.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { useAppStore } from '@/store/app'
-import { listMembers, listTasks, listTaskVersions, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
+import { listMembers, listTasks, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
 import { ArrowDown, InfoFilled } from '@element-plus/icons-vue'
 
@@ -335,7 +348,7 @@ function onDateKeydown(event) {
   }
 }
 const tasks = ref([]), taskTable = ref(null), selection = ref([]), loadError = ref(false)
-const initialFilters = () => ({ keyword: '', status: [], owner: [], priority: [], version: [], risk: '', impact: '', riskOnly: false })
+const initialFilters = () => ({ keyword: '', status: [], owner: [], priority: [], subProduct: '', version: [], risk: '', impact: '', riskOnly: false })
 const filters = reactive(initialFilters())
 const versionFiltering = computed(() => filters.version.length > 0)
 const filteredTasks = computed(() => filterLedger(tasks.value, filters))
@@ -373,7 +386,11 @@ async function duplicateSelected() {
   finally { duplicating.value = false }
 }
 const actionTasks = computed(() => selectedTasks.value.length ? selectedTasks.value : filteredTasks.value)
-const appProductRelease = computed(() => projects.value.find(p => p.id === pid.value)?.name?.replace(/\s+/g, '').toLowerCase() === '纳米workapp端')
+const currentProject = computed(() => projects.value.find(p => p.id === pid.value))
+const appProductRelease = computed(() => currentProject.value?.name?.replace(/\s+/g, '').toLowerCase() === '纳米workapp端')
+const isApp = computed(() => currentProject.value?.platform_type === 'app' || appProductRelease.value)
+const subProducts = ref([])
+watch(pid, () => { filters.subProduct = '' })
 const releasableTasks = computed(() => actionTasks.value.filter(t => t.status === 'online' && t.target_version && (appProductRelease.value || !t.release_record_id)))
 const digestContext = ref(null), releaseVisible = ref(false), releaseRows = ref([])
 watch(filters, () => { selection.value = []; taskTable.value?.clearSelection() })
@@ -385,6 +402,7 @@ function openDigest(history = false) {
   if (filters.status.length) parts.push(`状态：${filters.status.map(status => STATUS_META[status].label).join('、')}`)
   if (filters.owner.length) parts.push(`负责人：${filters.owner.map(id => id === '__unset' ? '待分配' : members.value.find(m => m.user_id === id)?.name || `#${id}`).join('、')}`)
   if (filters.priority.length) parts.push(`优先级：${filters.priority.map(p => p.toUpperCase()).join('、')}`)
+  if (filters.subProduct) parts.push(`子产品：${filters.subProduct === '__unset' ? '未指定' : filters.subProduct}`)
   if (filters.version.length) parts.push(`版本：${filters.version.map(version => version === '__unset' ? '未填写' : version).join('、')}`)
   if (filters.risk) parts.push(`风险：${RISK_META[filters.risk]?.label || '未评估'}`)
   if (filters.impact) parts.push(`影响发版：${({ yes: '是', no: '否', __unset: '未评估' })[filters.impact]}`)
@@ -418,19 +436,22 @@ async function load() {
   const seq = ++loadVersion, projectId = pid.value
   const filterDates = taskDateQuery(dateRange.value, filters.version)
   tasks.value = []; selection.value = []; members.value = []; versionOptions.value = []; loadError.value = false
+  subProducts.value = []
   if (!projectId) return
   setLastProjectId(projectId)
   loading.value = true
   try {
-    const [rows, summaryResult, projectMembers, projectVersions] = await Promise.all([
+    const [rows, summaryResult, projectMembers, projectVersions, products] = await Promise.all([
       listTasks({ project_id: projectId, ...filterDates }),
       getChecklistSummary(projectId, filterDates).catch(() => null),
       listMembers(projectId),
       listTaskVersions(projectId, true),
+      isApp.value ? listReleaseProducts(projectId).catch(() => null) : [],
     ])
     if (seq !== loadVersion) return
     members.value = projectMembers
     versionOptions.value = projectVersions
+    subProducts.value = products || [...new Set(rows.map(row => row.sub_product).filter(Boolean))]
     const summary = summaryResult || {}
     tasks.value = rows.map(t => ({ ...t, _summary: summary[String(t.id)] || null,
       _summaryFailed: summaryResult === null, _items: null, _itemsLoading: false,
@@ -527,6 +548,8 @@ async function submit() {
   dialog.saving = true
   try {
     const payload = { ...form, project_id: pid.value, risk_level: form.risk_level || null, expected_completion: form.expected_completion || null, feedback_due_at: form.feedback_due_at || null }
+    if (!isApp.value) delete payload.sub_product
+    else payload.sub_product = form.sub_product || null
     if (dialog.featureFile) {
       try {
         const content = new TextDecoder('utf-8', { fatal: true }).decode(await dialog.featureFile.arrayBuffer())

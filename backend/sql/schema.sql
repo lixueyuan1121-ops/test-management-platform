@@ -85,6 +85,7 @@ CREATE TABLE `task` (
   `feature_html` LONGBLOB,
   `developer` VARCHAR(64) DEFAULT NULL,
   `risk_level` VARCHAR(8) DEFAULT NULL,
+  `sub_product` VARCHAR(32) DEFAULT NULL,
   `target_version` VARCHAR(64) DEFAULT NULL,
   `progress_note` TEXT,
   `expected_completion` DATE DEFAULT NULL,

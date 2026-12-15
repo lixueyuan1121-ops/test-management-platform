@@ -51,7 +51,8 @@ export const useAppStore = defineStore('app', {
       if (this._projectsPromise) return this._projectsPromise   // 并发首拉复用
       this._projectsPromise = listProjects()
         .then((list) => {
-          this.projects = list || []
+          // 项目管理单独读取完整列表，业务页面只切换未归档的项目。
+          this.projects = (list || []).filter(project => project.status !== 'archived')
           this._projectsLoaded = true
           return this.projects
         })

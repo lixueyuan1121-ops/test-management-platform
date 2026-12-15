@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.tasks import _to_out
+from app.api.tasks import _to_out, validate_task_product
 from app.core.config import settings
 from app.core.deps import assert_project_role
 from app.core.enums import ProjectRole, TaskStatus
@@ -61,6 +61,7 @@ def ingest_task(body: TaskIngest, db: Session = Depends(get_db), user: User = De
     existing = db.query(Task).filter_by(ingest_key=key).first()
     if existing:
         return ok({'created': False, 'task': _to_out(db, existing)})
+    validate_task_product(db, project, body.sub_product)
     if not claim_task_source(db, key):
         # Start a fresh read after a concurrent insert/delete (MySQL repeatable read).
         db.rollback()
@@ -71,6 +72,7 @@ def ingest_task(body: TaskIngest, db: Session = Depends(get_db), user: User = De
     values = body.model_dump(exclude={'assigned_date'})
     # 提测内容直接作为功能/需求，避免调用方的摘要丢掉完整任务说明。
     values['title'] = body.description
+    values['sub_product'] = body.sub_product or None
     task = Task(**values, ingest_key=key, assigned_by=user.id, assigned_to=None,
                 assigned_date=body.assigned_date or datetime.now(ZoneInfo('Asia/Shanghai')).date(),
                 status=TaskStatus.unassigned)

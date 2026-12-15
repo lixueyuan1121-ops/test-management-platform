@@ -516,10 +516,32 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(r.json()['data']['status'], value.value)
         self.assertEqual(self.client.patch(f"/api/tasks/{old['id']}", json={'risk_level': 'purple'}).status_code, 422)
 
+    def test_app_task_product_follows_project_release_options(self):
+        self.db.get(Project, 1).platform_type = 'app'
+        self.db.get(Project, 2).platform_type = 'pc'
+        self.db.commit()
+        product = '纳米AI Android端'
+        self.assertEqual(self.client.post('/api/releases/products', json={'project_id': 1, 'name': product}).status_code, 200)
+        task = self.task(sub_product='  纳米Work iOS端  ')
+        self.assertEqual(task['sub_product'], '纳米Work iOS端')
+        path = f"/api/tasks/{task['id']}"
+        self.assertEqual(self.client.patch(path, json={'sub_product': product}).json()['data']['sub_product'], product)
+        self.assertEqual(self.client.patch(path, json={'module': '检索'}).json()['data']['sub_product'], product)
+        self.assertEqual(self.client.patch(path, json={'sub_product': '未登记产品'}).status_code, 400)
+        self.assertEqual(self.client.get('/api/tasks?project_id=1').json()['data'][0]['sub_product'], product)
+        self.assertIsNone(self.client.patch(path, json={'sub_product': None}).json()['data']['sub_product'])
+        pc = self.task(project_id=2)
+        self.assertEqual(self.client.patch(f"/api/tasks/{pc['id']}", json={'sub_product': product}).status_code, 400)
+        self.db.get(Project, 2).platform_type = 'app'
+        self.db.commit()
+        self.assertEqual(self.client.patch(f"/api/tasks/{pc['id']}", json={'sub_product': product}).status_code, 400)
+
     def test_duplicate_selected_tasks_are_independent_and_retry_safe(self):
         from uuid import uuid4
         from app.models.task import TaskProductRelease
-        task = self.task(assigned_to_ids=[1, 2], title="扫码登录", target_version="1.2",
+        self.db.get(Project, 1).platform_type = 'app'
+        self.db.commit()
+        task = self.task(assigned_to_ids=[1, 2], title="扫码登录", target_version="1.2", sub_product="纳米Work Android端",
                          progress_note="回归通过", feature_html={"name":"qr.html", "content":"<html>扫码</html>"})
         other = self.task(title="扫码设置")
         source = self.db.get(Task, task["id"])
@@ -538,7 +560,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(len(ids), 2)
         copy = self.db.get(Task, ids[0])
         self.assertNotEqual(copy.id, source.id)
-        for field in ("title", "assigned_date", "target_version", "progress_note", "status",
+        for field in ("title", "assigned_date", "sub_product", "target_version", "progress_note", "status",
                       "feature_html", "feature_html_name", "feature_html_hash", "assigned_to_ids"):
             self.assertEqual(getattr(copy, field), getattr(source, field), field)
         self.assertEqual(copy.assigned_by, 2)
@@ -860,8 +882,8 @@ class LedgerTests(unittest.TestCase):
             migrate.ensure_task_columns(); migrate.migrate_task_status()
             migrate.ensure_task_columns(); migrate.migrate_task_status()
         with old_engine.connect() as c:
-            row = c.execute(text('SELECT title,status,risk_level,target_version,affects_release FROM task')).one()
-        self.assertEqual(tuple(row),('历史任务','testing',None,None,None))
+            row = c.execute(text('SELECT title,status,risk_level,target_version,affects_release,sub_product FROM task')).one()
+        self.assertEqual(tuple(row),('历史任务','testing',None,None,None,None))
         self.assertIn('feedback_due_at',{c['name'] for c in inspect(old_engine).get_columns('task')})
         old_engine.dispose()
 

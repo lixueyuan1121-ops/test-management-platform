@@ -9,7 +9,7 @@ const openEdit = source.slice(source.indexOf('function openEdit(row)'), source.i
 const submit = source.slice(source.indexOf('async function submit()'), source.indexOf('async function changeStatus('))
 function editor() {
   const ctx = {
-    form: {}, dialog: {}, LEDGER_DEFAULTS: { conclusion: '' }, pid: { value: 1 },
+    form: {}, dialog: {}, LEDGER_DEFAULTS: { conclusion: '' }, pid: { value: 1 }, isApp: { value: false },
     ElMessage: { success() {}, warning() {} }, load: async () => {},
     updateTask: async (id, payload) => { ctx.saved = payload; return {} },
   }

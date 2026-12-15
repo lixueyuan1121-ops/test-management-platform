@@ -40,7 +40,7 @@ def queue_assignment(db: Session, task: Task, actor: User) -> None:
     lines = ['【测试任务派单】', f'任务：{task.title}', f'任务编号：#{task.id}',
              f'项目：{project.name}', f'测试负责人：{owner_names}', f'派单人：{actor.name}',
              f'测试日期：{task.assigned_date}', f'优先级：{task.priority.value.upper()}']
-    for label, value in [('开发负责人', task.developer), ('模块', task.module),
+    for label, value in [('子产品', task.sub_product), ('开发负责人', task.developer), ('模块', task.module),
                          ('归属版本', task.target_version), ('预计完成', task.expected_completion),
                          ('需求文档', task.requirement_url), ('提测内容', task.description)]:
         if value:

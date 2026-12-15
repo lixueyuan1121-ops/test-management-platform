@@ -53,6 +53,7 @@ class Task(Base):
     close_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 提测台账扩展：旧任务保留 NULL，不把未评估误判为低风险。
     risk_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    sub_product: Mapped[str | None] = mapped_column(String(32), nullable=True)
     target_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     progress_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     expected_completion: Mapped[date | None] = mapped_column(Date, nullable=True)

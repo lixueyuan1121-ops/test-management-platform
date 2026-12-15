@@ -75,6 +75,17 @@ def _to_out(db: Session, t: Task, on_date: date | None = None, names: dict | Non
     }
 
 
+def validate_task_product(db: Session, project: Project, product: str | None) -> None:
+    if not product:
+        return
+    from app.api.release import _project_products
+    from app.services.app_task_releases import is_app_release_project
+    if not project or (project.platform_type != "app" and not is_app_release_project(project)):
+        raise HTTPException(400, detail="仅 APP 项目支持任务子产品")
+    if product not in _project_products(db, project):
+        raise HTTPException(400, detail="请选择当前项目发版记录中的子产品")
+
+
 def _set_feature_html(task, upload):
     data = upload.content.encode('utf-8') if upload else None
     task.feature_html = data
@@ -176,8 +187,10 @@ def create_task(
 ):
     # 任务分配已放开到成员：admin/member 均可把任务指派给项目内任意人（不再限本人）。
     assert_project_role(db, user, body.project_id, (ProjectRole.admin, ProjectRole.member))
-    if not db.get(Project, body.project_id):
+    project = db.get(Project, body.project_id)
+    if not project:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="项目不存在")
+    validate_task_product(db, project, body.sub_product)
     ids = _assignee_ids(db, body) or []
     t = Task(
         project_id=body.project_id,
@@ -223,6 +236,8 @@ def update_task(
     if not t:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="任务不存在")
     assert_project_role(db, user, t.project_id, (ProjectRole.admin, ProjectRole.member))
+    if body.sub_product and body.sub_product != t.sub_product:
+        validate_task_product(db, db.get(Project, t.project_id), body.sub_product)
     if body.status is not None and body.expected_status is not None and body.expected_status != t.status:
         raise HTTPException(409, detail='任务状态已更新，请刷新列表并重新打开编辑后重试')
     if (t.status == TaskStatus.ready_online and body.status in (TaskStatus.pending, TaskStatus.testing)

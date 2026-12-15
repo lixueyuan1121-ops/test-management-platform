@@ -131,7 +131,7 @@ def ensure_task_columns() -> None:
         ledger_columns = {
             "feature_description": "TEXT", "feature_html_name": "VARCHAR(160)",
             "feature_html_hash": "VARCHAR(64)", "feature_html": "LONGBLOB" if engine.dialect.name == "mysql" else "BLOB",
-            "risk_level": "VARCHAR(8)",
+            "risk_level": "VARCHAR(8)", "sub_product": "VARCHAR(32)",
             "target_version": "VARCHAR(64)", "progress_note": "TEXT",
             "expected_completion": "DATE", "next_action": "TEXT",
             "action_owner": "VARCHAR(128)", "feedback_due_at": "DATETIME",

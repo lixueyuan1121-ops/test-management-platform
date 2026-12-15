@@ -17,7 +17,7 @@ export const RISK_META = {
   green: { label: '绿 · 正常', type: 'success' },
 }
 export const LEDGER_DEFAULTS = {
-  risk_level: null, target_version: '', progress_note: '',
+  risk_level: null, sub_product: null, target_version: '', progress_note: '',
   expected_completion: null, next_action: '', action_owner: '', feedback_due_at: null,
   affects_release: null, conclusion: '',
 }
@@ -51,6 +51,7 @@ export function filterLedger(tasks, filters) {
     (!filters.status.length || filters.status.includes(row.status)) &&
     (!filters.owner.length || filters.owner.some(id => id === '__unset' ? !row.assigned_to_ids?.length && row.assigned_to == null : (row.assigned_to_ids || [row.assigned_to]).includes(id))) &&
     (!filters.priority.length || filters.priority.includes(row.priority)) &&
+    (!filters.subProduct || (filters.subProduct === '__unset' ? !row.sub_product : row.sub_product === filters.subProduct)) &&
     (!filters.version.length || filters.version.some(version => version === '__unset' ? !row.target_version : row.target_version === version)) &&
     (!filters.risk || (filters.risk === '__unset' ? !row.risk_level : row.risk_level === filters.risk)) &&
     (filters.impact === '' || (filters.impact === '__unset' ? row.affects_release == null : row.affects_release === (filters.impact === 'yes'))) &&

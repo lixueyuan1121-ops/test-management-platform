@@ -49,6 +49,7 @@ class FeatureHtmlUpload(BaseModel):
 class TaskLedgerFields(BaseModel):
     feature_description: str | None = Field(default=None, max_length=10000)
     risk_level: Literal['green', 'yellow', 'red'] | None = None
+    sub_product: str | None = Field(default=None, max_length=32)
     target_version: str | None = Field(default=None, max_length=64)
     progress_note: str | None = Field(default=None, max_length=10000)
     expected_completion: date | None = None
@@ -58,7 +59,7 @@ class TaskLedgerFields(BaseModel):
     affects_release: bool | None = None
     conclusion: str | None = Field(default=None, max_length=10000)
 
-    @field_validator('feature_description', 'target_version', 'progress_note', 'next_action', 'action_owner', 'conclusion', mode='before')
+    @field_validator('feature_description', 'sub_product', 'target_version', 'progress_note', 'next_action', 'action_owner', 'conclusion', mode='before')
     @classmethod
     def trim_optional_text(cls, value):
         return value.strip() or None if isinstance(value, str) else value
@@ -145,6 +146,7 @@ class TaskIngest(BaseModel):
     developer: str | None = Field(default=None, max_length=64)
     priority: TaskPriority = TaskPriority.p2
     assigned_date: date | None = None
+    sub_product: str | None = Field(default=None, max_length=32)
     target_version: str | None = Field(default=None, max_length=64)
     expected_completion: date | None = None
 
