@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.enums import TaskPriority, TaskStatus
 
 
-MAX_FEATURE_HTML = 12 * 1024 * 1024
+MAX_FEATURE_HTML_MIB = 30
+MAX_FEATURE_HTML = MAX_FEATURE_HTML_MIB * 1024 * 1024
 
 
 class _DocumentCheck(HTMLParser):
@@ -34,7 +35,7 @@ class FeatureHtmlUpload(BaseModel):
     @classmethod
     def html_document(cls, value):
         if len(value.encode('utf-8')) > MAX_FEATURE_HTML or '\0' in value:
-            raise ValueError('功能说明须为 12 MiB 以内的 UTF-8 HTML 文件')
+            raise ValueError(f'功能说明须为 {MAX_FEATURE_HTML_MIB} MiB 以内的 UTF-8 HTML 文件')
         parser = _DocumentCheck()
         try:
             parser.feed(value)

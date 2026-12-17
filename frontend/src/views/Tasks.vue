@@ -192,7 +192,7 @@
             <span v-if="featureFilename">{{ featureFilename }}</span>
             <el-button v-if="featureFilename" link :disabled="dialog.saving" @click="dialog.featureFile = null">移除</el-button>
           </div>
-          <small class="cl-hint">发布日报时合并所选任务的 HTML 附件。支持内嵌截图的 UTF-8 单文件，最大 12 MiB。</small>
+          <small class="cl-hint">支持内嵌截图的 UTF-8 HTML，单个文件最大 {{ maxFeatureHtmlMiB }} MiB，发布日报时所选附件合计最多 60 MiB。</small>
         </el-form-item>
         <el-form-item label="需求文档"><el-input v-model="form.requirement_url" placeholder="http://..." /></el-form-item>
         <el-form-item label="开发负责人"><el-input v-model="form.developer" placeholder="开发人员姓名" /></el-form-item>
@@ -496,13 +496,14 @@ function fmtExecAt(s) {
   return String(s).replace('T', ' ').slice(0, 16)
 }
 
+const maxFeatureHtmlMiB = 30
 const featureFilename = computed(() => dialog.featureFile === undefined ? dialog.savedFeatureName : dialog.featureFile?.name)
 function chooseFeatureFile(event) {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file) return
-  if (!/\.html?$/i.test(file.name) || !file.size || file.size > 12 * 1024 * 1024) {
-    ElMessage.warning('请选择 12 MiB 以内的非空 HTML 文件')
+  if (!/\.html?$/i.test(file.name) || !file.size || file.size > maxFeatureHtmlMiB * 1024 * 1024) {
+    ElMessage.warning(`请选择 ${maxFeatureHtmlMiB} MiB 以内的非空 HTML 文件`)
     return
   }
   dialog.featureFile = file

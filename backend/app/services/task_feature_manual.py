@@ -17,7 +17,8 @@ from app.models.task_digest import TaskDigestManual, TaskDigestPublication
 from app.services import nami_deploy, nami_file_share
 
 BACKEND = Path(__file__).resolve().parents[2]
-MAX_TOTAL = 40 * 1024 * 1024
+MAX_TOTAL_MIB = 60
+MAX_TOTAL = MAX_TOTAL_MIB * 1024 * 1024
 
 
 class ManualError(Exception):
@@ -65,7 +66,7 @@ def prepare_manual(db, publication, digest):
     if nami_file_share.canonical_work_share_url(record.short_url):
         return None
     if sum(row.size for row in ordered) > MAX_TOTAL:
-        record.error = "所选功能说明附件合计超过 40 MiB，请缩小日报范围或压缩内嵌图片"
+        record.error = f"所选功能说明附件合计超过 {MAX_TOTAL_MIB} MiB，请缩小日报范围或压缩内嵌图片"
         return None
     sources = []
     direct = saved_upload(record)

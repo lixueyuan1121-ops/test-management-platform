@@ -24,8 +24,9 @@ export const resetPassword = (id, data) => http.patch(`/users/${id}/password`, d
 // ===== P1: 任务 / 日报 / 统计 =====
 export const listTasks = (params) => http.get('/tasks', { params, paramsSerializer: { indexes: null } })
 export const listTaskVersions = (project_id, withArchiveStatus = false) => http.get('/tasks/versions', { params: { project_id, with_archive_status: withArchiveStatus } })
-export const createTask = (data) => http.post('/tasks', data)
-export const updateTask = (id, data) => http.patch(`/tasks/${id}`, data)
+const taskUploadOptions = data => data.feature_html ? { timeout: 120000 } : undefined
+export const createTask = (data) => http.post('/tasks', data, taskUploadOptions(data))
+export const updateTask = (id, data) => http.patch(`/tasks/${id}`, data, taskUploadOptions(data))
 export const deleteTask = (id) => http.delete(`/tasks/${id}`)
 export const duplicateTasks = data => http.post('/tasks/duplicate', data)
 export const copyYesterday = (project_id, target_date) => http.post('/tasks/copy', null, { params: { project_id, target_date } })
