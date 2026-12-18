@@ -33,6 +33,8 @@ class Task(Base):
     feature_html_hash: Mapped[str | None] = mapped_column(String(64))
     feature_html: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(LONGBLOB(), "mysql"), deferred=True)
     module: Mapped[str | None] = mapped_column(String(128), nullable=True)  # 被测项目/模块
+    requirement_file_name: Mapped[str | None] = mapped_column(String(160))
+    requirement_file: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(LONGBLOB(), "mysql"), deferred=True)
     requirement_url: Mapped[str | None] = mapped_column(String(512), nullable=True)  # 需求地址
     developer: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 开发
     priority: Mapped[TaskPriority] = mapped_column(

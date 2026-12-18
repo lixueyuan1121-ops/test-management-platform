@@ -33,3 +33,25 @@ test('an intentional status edit includes the original status for conflict detec
   assert.equal(ctx.saved.status, 'ready_online')
   assert.equal(ctx.saved.expected_status, 'pending')
 })
+
+test('editing a task keeps, replaces or clears its local requirement independently of the URL', async () => {
+  const ctx = editor()
+  const url = 'https://example.org/spec'
+  const row = { ...ctx.form, id: 2, requirement_url: url, requirement_file_name: '原需求.pdf' }
+  ctx.dialog.requirementFile = { name: '上次未保存.md' }
+  ctx.openEdit(row)
+  assert.equal(ctx.dialog.savedRequirementName, row.requirement_file_name)
+  await ctx.submit()
+  assert.equal(Object.hasOwn(ctx.saved, 'requirement_file'), false)
+
+  ctx.readRequirementFile = async file => ({ name: file.name, content_base64: 'YQ==' })
+  ctx.dialog.requirementFile = { name: '新版.md' }
+  await ctx.submit()
+  assert.equal(ctx.saved.requirement_file.name, '新版.md')
+  assert.equal(ctx.saved.requirement_url, url)
+
+  ctx.dialog.requirementFile = null
+  await ctx.submit()
+  assert.equal(ctx.saved.requirement_file, null)
+  assert.equal(ctx.saved.requirement_url, url)
+})

@@ -123,10 +123,11 @@
         </el-table-column>
         <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="developer" label="开发负责人" width="100" />
-        <el-table-column label="需求文档" width="90">
+        <el-table-column label="需求文档" width="110">
           <template #default="{ row }">
-            <el-link v-if="row.requirement_url" :href="row.requirement_url" target="_blank" type="primary" :underline="false">查看</el-link>
-            <span v-else>-</span>
+            <el-link v-if="row.requirement_url" :href="row.requirement_url" target="_blank" type="primary" :underline="false">链接</el-link>
+            <TaskRequirementDownload v-if="row.requirement_file_name" :task-id="row.id" :filename="row.requirement_file_name">下载</TaskRequirementDownload>
+            <span v-else-if="!row.requirement_url">-</span>
           </template>
         </el-table-column>
         <el-table-column prop="priority" label="优先级" width="80"><template #default="{row}">{{ row.priority?.toUpperCase() }}</template></el-table-column>
@@ -194,7 +195,19 @@
           </div>
           <small class="cl-hint">支持内嵌截图的 UTF-8 HTML，单个文件最大 {{ maxFeatureHtmlMiB }} MiB，发布日报时所选附件合计最多 60 MiB。</small>
         </el-form-item>
-        <el-form-item label="需求文档"><el-input v-model="form.requirement_url" placeholder="http://..." /></el-form-item>
+        <el-form-item label="需求文档">
+          <el-input v-model="form.requirement_url" placeholder="需求文档链接（可选）" />
+          <div class="feature-file">
+            <label class="el-button el-button--small">
+              {{ requirementFilename ? '替换文档' : '上传本地文档' }}
+              <input type="file" :accept="requirementExtensions" aria-label="上传本地需求文档" :disabled="dialog.saving" @change="chooseRequirementFile" />
+            </label>
+            <span v-if="dialog.requirementFile">{{ requirementFilename }}</span>
+            <TaskRequirementDownload v-else-if="requirementFilename" :task-id="dialog.id" :filename="requirementFilename" />
+            <el-button v-if="requirementFilename" link :disabled="dialog.saving" @click="dialog.requirementFile = null">移除</el-button>
+          </div>
+          <small class="cl-hint">可与链接同时保存。支持 PDF、Office、Markdown、文本、HTML 和常见图片，限 1 个文件，最大 30 MiB。</small>
+        </el-form-item>
         <el-form-item label="开发负责人"><el-input v-model="form.developer" placeholder="开发人员姓名" /></el-form-item>
         <el-form-item v-if="isApp" label="子产品">
           <el-select v-model="form.sub_product" clearable filterable :value-on-clear="null" placeholder="选择子产品（可选）" style="width:100%">
@@ -263,6 +276,10 @@
           <el-link v-if="detail.row.requirement_url" :href="detail.row.requirement_url" target="_blank" type="primary" :underline="false">{{ detail.row.requirement_url }}</el-link>
           <span v-else>—</span>
         </p>
+        <p v-if="detail.row.requirement_file_name" class="d-row">
+          <span class="d-k">需求附件</span>
+          <TaskRequirementDownload :task-id="detail.row.id" :filename="detail.row.requirement_file_name" />
+        </p>
         <p class="d-row"><span class="d-k">归属版本</span>{{ detail.row.target_version || '—' }}<el-tag v-if="detail.row.release_record_id" size="small">发版记录 #{{ detail.row.release_record_id }}</el-tag><el-tag v-for="link in detail.row.product_releases" :key="link.release_id" size="small">{{ link.product }} #{{ link.release_id }}</el-tag></p>
         <p class="d-row"><span class="d-k">风险等级</span>{{ RISK_META[detail.row.risk_level]?.label || '未评估' }}</p>
         <p class="d-row"><span class="d-k">预计完成</span>{{ detail.row.expected_completion || '—' }}</p>
@@ -296,6 +313,7 @@ import WorkspacePage from '@/components/WorkspacePage.vue'
 import '@/styles/workspace-overlays.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
 import { useAppStore } from '@/store/app'
 import { listMembers, listTasks, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
@@ -509,7 +527,38 @@ function chooseFeatureFile(event) {
   dialog.featureFile = file
 }
 
+const requirementExtensions = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.rtf,.md,.txt,.html,.htm,.png,.jpg,.jpeg,.webp'
+const requirementFilename = computed(() => dialog.requirementFile === undefined ? dialog.savedRequirementName : dialog.requirementFile?.name)
+
+function chooseRequirementFile(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file) return
+  const dot = file.name.lastIndexOf('.')
+  if (dot <= 0 || !requirementExtensions.split(',').includes(file.name.slice(dot).toLowerCase())) {
+    return ElMessage.warning('不支持该需求文档格式，请重新选择')
+  }
+  if ([...file.name].length > 160 || /[\\/:*?"<>|\p{C}]/u.test(file.name)) {
+    return ElMessage.warning('请使用不含特殊字符且不超过 160 字的文件名')
+  }
+  if (!file.size || file.size > 30 * 1024 * 1024) {
+    return ElMessage.warning('请选择 30 MiB 以内的非空需求文档')
+  }
+  dialog.requirementFile = file
+}
+
+function readRequirementFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve({ name: file.name, content_base64: reader.result.split(',')[1] })
+    reader.onerror = reader.onabort = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
 function openCreate() {
+  dialog.requirementFile = undefined
+  dialog.savedRequirementName = ''
   dialog.featureFile = undefined
   dialog.savedFeatureName = ''
   form.feature_description = ''
@@ -521,6 +570,8 @@ function openCreate() {
   dialog.visible = true
 }
 function openEdit(row) {
+  dialog.requirementFile = undefined
+  dialog.savedRequirementName = row.requirement_file_name || ''
   dialog.featureFile = undefined
   dialog.savedFeatureName = row.feature_html_name || ''
   form.feature_description = row.feature_description || ''
@@ -551,6 +602,17 @@ async function submit() {
     const payload = { ...form, project_id: pid.value, risk_level: form.risk_level || null, expected_completion: form.expected_completion || null, feedback_due_at: form.feedback_due_at || null }
     if (!isApp.value) delete payload.sub_product
     else payload.sub_product = form.sub_product || null
+    // 未操作时省略字段，只有主动移除才传 null。
+    if (dialog.requirementFile) {
+      try {
+        payload.requirement_file = await readRequirementFile(dialog.requirementFile)
+      } catch {
+        ElMessage.warning('无法读取需求文档，请重新选择文件')
+        return
+      }
+    } else if (dialog.requirementFile === null) {
+      payload.requirement_file = null
+    }
     if (dialog.featureFile) {
       try {
         const content = new TextDecoder('utf-8', { fatal: true }).decode(await dialog.featureFile.arrayBuffer())

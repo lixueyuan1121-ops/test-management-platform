@@ -1,6 +1,7 @@
 """任务台账：旧数据、字段取值、筛选日报快照、发版幂等与权限回归。
 运行：cd backend && .venv/bin/python -m scripts.test_task_ledger
 """
+import base64
 import hashlib
 import unittest
 import tempfile
@@ -330,6 +331,41 @@ class LedgerTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(self.client.get(path, follow_redirects=False).status_code, 404)
 
+    def test_requirement_file_lifecycle_and_project_permissions(self):
+        url = 'https://example.org/requirement'
+        data = b'%PDF-1.7\n\x00\xff'
+        upload = {'name': '需求说明.pdf', 'content_base64': base64.b64encode(data).decode()}
+        task = self.task(requirement_url=url, requirement_file=upload,
+                         feature_html={'name': '功能.html', 'content': '<body>说明</body>'})
+        self.assertEqual(task['requirement_file_name'], upload['name'])
+        self.assertNotIn('requirement_file', task)
+        path = f"/api/tasks/{task['id']}"
+        download = path + '/requirement-file'
+        self.user_id = 4
+        self.assertEqual(self.client.get(download).status_code, 403)
+        self.user_id = 3
+        response = self.client.get(download)
+        self.assertEqual(response.content, data)
+        self.assertIn("attachment; filename*=UTF-8''%", response.headers['content-disposition'])
+        self.assertEqual(self.client.patch(path, json={'requirement_file': None}).status_code, 403)
+        self.user_id = 2
+        self.assertEqual(self.client.patch(path, json={'title': '改标题'}).status_code, 200)
+        for invalid in ({'name': '../test.pdf'}, {'name': 'test.exe'}, {'content_base64': 'bad!'}, {'content_base64': ''}):
+            response = self.client.patch(path, json={'requirement_file': {**upload, **invalid}})
+            self.assertEqual(response.status_code, 422, response.text)
+        with patch.object(tasks, 'MAX_REQUIREMENT_BYTES', 1):
+            self.assertEqual(self.client.patch(path, json={'requirement_file': upload}).status_code, 422)
+        self.assertEqual(self.client.get(download).content, data)
+        new = {'name': '更新.md', 'content_base64': 'YWJj'}
+        updated = self.client.patch(path, json={'requirement_file': new}).json()['data']
+        self.assertEqual(updated['requirement_file_name'], new['name'])
+        self.assertEqual(self.client.get(download).content, b'abc')
+        removed = self.client.patch(path, json={'requirement_file': None}).json()['data']
+        self.assertIsNone(removed['requirement_file_name'])
+        self.assertEqual(removed['requirement_url'], url)
+        self.assertEqual(removed['feature_html_name'], '功能.html')
+        self.assertEqual(self.client.get(download).status_code, 404)
+
     def test_feature_html_upload_and_manual_retry_belong_to_selected_tasks(self):
         from app.services import task_feature_manual as manual
         first = self.task(title='导出')
@@ -542,6 +578,7 @@ class LedgerTests(unittest.TestCase):
         self.db.get(Project, 1).platform_type = 'app'
         self.db.commit()
         task = self.task(assigned_to_ids=[1, 2], title="扫码登录", target_version="1.2", sub_product="纳米Work Android端",
+                         requirement_file={"name": "需求.docx", "content_base64": "YWJj"},
                          progress_note="回归通过", feature_html={"name":"qr.html", "content":"<html>扫码</html>"})
         other = self.task(title="扫码设置")
         source = self.db.get(Task, task["id"])
@@ -561,7 +598,8 @@ class LedgerTests(unittest.TestCase):
         copy = self.db.get(Task, ids[0])
         self.assertNotEqual(copy.id, source.id)
         for field in ("title", "assigned_date", "sub_product", "target_version", "progress_note", "status",
-                      "feature_html", "feature_html_name", "feature_html_hash", "assigned_to_ids"):
+                      "requirement_file", "requirement_file_name", "feature_html",
+                      "feature_html_name", "feature_html_hash", "assigned_to_ids"):
             self.assertEqual(getattr(copy, field), getattr(source, field), field)
         self.assertEqual(copy.assigned_by, 2)
         self.assertIsNone(copy.ingest_key)
@@ -884,7 +922,8 @@ class LedgerTests(unittest.TestCase):
         with old_engine.connect() as c:
             row = c.execute(text('SELECT title,status,risk_level,target_version,affects_release,sub_product FROM task')).one()
         self.assertEqual(tuple(row),('历史任务','testing',None,None,None,None))
-        self.assertIn('feedback_due_at',{c['name'] for c in inspect(old_engine).get_columns('task')})
+        columns = {c['name'] for c in inspect(old_engine).get_columns('task')}
+        self.assertTrue({'feedback_due_at', 'requirement_file_name', 'requirement_file'} <= columns)
         old_engine.dispose()
 
     def test_checklist_summary_all_dates_and_completed_today(self):

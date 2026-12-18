@@ -1,8 +1,11 @@
+import base64
 import hashlib
 from datetime import date, datetime, timedelta
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from sqlalchemy import insert, literal, or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -12,7 +15,7 @@ from app.db.session import get_db
 from app.models import ChecklistItem, Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
 from app.schemas.common import ok
 from app.schemas.task_ledger import DuplicateTasks
-from app.schemas.task import TaskCreate, TaskLedgerFields, TaskOut, TaskUpdate
+from app.schemas.task import MAX_REQUIREMENT_BYTES, RequirementFileUpload, TaskCreate, TaskLedgerFields, TaskUpdate
 from app.models.task import TaskSourceReceipt
 from app.services.task_replay import claim_task_source
 from app.services.task_dates import filter_task_dates
@@ -57,6 +60,7 @@ def _to_out(db: Session, t: Task, on_date: date | None = None, names: dict | Non
         "feature_html_name": t.feature_html_name,
         "module": t.module,
         "requirement_url": t.requirement_url,
+        "requirement_file_name": t.requirement_file_name,
         "developer": t.developer,
         "priority": t.priority.value,
         "assigned_date": str(t.assigned_date),
@@ -84,6 +88,21 @@ def validate_task_product(db: Session, project: Project, product: str | None) ->
         raise HTTPException(400, detail="仅 APP 项目支持任务子产品")
     if product not in _project_products(db, project):
         raise HTTPException(400, detail="请选择当前项目发版记录中的子产品")
+
+
+def _set_requirement_file(task: Task, upload: RequirementFileUpload | None):
+    if upload is None:
+        task.requirement_file_name = task.requirement_file = None
+        return
+    if len(upload.content_base64) > 4 * ((MAX_REQUIREMENT_BYTES + 2) // 3):
+        raise HTTPException(422, detail="需求文档最大为 30 MiB")
+    try:
+        data = base64.b64decode(upload.content_base64, validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, detail="需求文档内容无效，请重新选择文件") from exc
+    if not data or len(data) > MAX_REQUIREMENT_BYTES:
+        raise HTTPException(422, detail="需求文档须为 30 MiB 以内的非空文件")
+    task.requirement_file_name, task.requirement_file = upload.name, data
 
 
 def _set_feature_html(task, upload):
@@ -178,6 +197,23 @@ def list_task_versions(
     return ok([version for (version,) in query.distinct().order_by(Task.target_version)])
 
 
+@router.get("/{tid}/requirement-file")
+def download_requirement_file(
+    tid: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    task = db.get(Task, tid)
+    if not task:
+        raise HTTPException(404, detail="任务不存在")
+    assert_project_role(db, user, task.project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
+    if not task.requirement_file_name or not task.requirement_file:
+        raise HTTPException(404, detail="需求文档已移除，请刷新任务")
+    return Response(task.requirement_file, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(task.requirement_file_name, safe=""),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
 @router.post("")
 def create_task(
     body: TaskCreate,
@@ -206,6 +242,7 @@ def create_task(
         status=TaskStatus.pending,
         **{field: getattr(body, field) for field in TaskLedgerFields.model_fields},
     )
+    _set_requirement_file(t, body.requirement_file)
     _set_feature_html(t, body.feature_html)
     _set_assignees(t, ids)
     db.add(t)
@@ -270,6 +307,8 @@ def update_task(
             raise HTTPException(400, detail="任务已填写发版记录，不能修改归属版本")
     if body.assigned_to is not None and not db.get(User, body.assigned_to):
         raise HTTPException(404, detail="指派用户不存在")
+    if "requirement_file" in body.model_fields_set:
+        _set_requirement_file(t, body.requirement_file)
     if "feature_html" in body.model_fields_set:
         _set_feature_html(t, body.feature_html)
     # 扩展字段显式传 null 表示清空；旧客户端不传时保留原值。
@@ -382,6 +421,9 @@ def _copy_task(source, assigned_by, target_date, status):
         status=status,
         **{field: getattr(source, field) for field in TaskLedgerFields.model_fields},
     )
+    if source.requirement_file_name:
+        task.requirement_file_name = source.requirement_file_name
+        task.requirement_file = source.requirement_file
     if source.feature_html_name:
         task.feature_html_name = source.feature_html_name
         task.feature_html_hash = source.feature_html_hash
@@ -416,8 +458,7 @@ def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: U
             .where(ChecklistItem.task_id == source.id)
         ))
         created_ids.append(task.id)
-        if source.feature_html_name:
-            db.expire(source, ["feature_html"])
+        db.expire(source, ["feature_html", "requirement_file"])
     db.commit()
     return ok({"created_ids": created_ids})
 
@@ -442,6 +483,8 @@ def copy_yesterday(
             continue
         t = _copy_task(s, user.id, target_date, TaskStatus.pending)
         db.add(t)
+        db.flush()
+        db.expire(s, ["feature_html", "requirement_file"])
         created += 1
     db.commit()
     return ok({"copied": created, "target_date": str(target_date)})

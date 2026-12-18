@@ -12,10 +12,11 @@
           <template #default="{ row }">{{ row.description || '-' }}</template>
         </el-table-column>
         <el-table-column prop="developer" label="开发" width="100" />
-        <el-table-column label="需求" width="80">
+        <el-table-column label="需求" width="110">
           <template #default="{ row }">
-            <el-link v-if="row.requirement_url" :href="row.requirement_url" target="_blank" type="primary" :underline="false">需求</el-link>
-            <span v-else>-</span>
+            <el-link v-if="row.requirement_url" :href="row.requirement_url" target="_blank" type="primary" :underline="false">链接</el-link>
+            <TaskRequirementDownload v-if="row.requirement_file_name" :task-id="row.id" :filename="row.requirement_file_name">下载</TaskRequirementDownload>
+            <span v-else-if="!row.requirement_url">-</span>
           </template>
         </el-table-column>
         <el-table-column label="已报进度" width="180">
@@ -170,6 +171,7 @@ import {
   listTasks, listReports, upsertReport,
   getTaskChecklist, attachChecklist, updateChecklistItem, checklistItemToIssue, listAdoptableCases, listCases,
 } from '@/api'
+import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
 import { useAppStore } from '@/store/app'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
 

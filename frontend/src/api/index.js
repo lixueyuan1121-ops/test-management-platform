@@ -24,7 +24,17 @@ export const resetPassword = (id, data) => http.patch(`/users/${id}/password`, d
 // ===== P1: 任务 / 日报 / 统计 =====
 export const listTasks = (params) => http.get('/tasks', { params, paramsSerializer: { indexes: null } })
 export const listTaskVersions = (project_id, withArchiveStatus = false) => http.get('/tasks/versions', { params: { project_id, with_archive_status: withArchiveStatus } })
-const taskUploadOptions = data => data.feature_html ? { timeout: 120000 } : undefined
+const taskUploadOptions = data => (data.feature_html || data.requirement_file) ? { timeout: 120000 } : undefined
+export async function downloadTaskRequirement(id, filename) {
+  try {
+    const response = await http.get('/tasks/' + id + '/requirement-file', {
+      responseType: 'blob', returnResponse: true, silent: true, timeout: 120000,
+    })
+    _saveBlob(response.data, _filenameFromResp(response, filename))
+  } catch (error) {
+    throw new Error(await _blobErrorMsg(error))
+  }
+}
 export const createTask = (data) => http.post('/tasks', data, taskUploadOptions(data))
 export const updateTask = (id, data) => http.patch(`/tasks/${id}`, data, taskUploadOptions(data))
 export const deleteTask = (id) => http.delete(`/tasks/${id}`)

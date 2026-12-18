@@ -79,6 +79,8 @@ CREATE TABLE `task` (
   `description` MEDIUMTEXT,
   `module` VARCHAR(128) DEFAULT NULL,
   `requirement_url` VARCHAR(512) DEFAULT NULL,
+  `requirement_file_name` VARCHAR(160),
+  `requirement_file` LONGBLOB,
   `feature_description` TEXT,
   `feature_html_name` VARCHAR(160),
   `feature_html_hash` VARCHAR(64),

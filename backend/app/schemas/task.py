@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from html.parser import HTMLParser
+from pathlib import PurePath
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -9,6 +10,26 @@ from app.core.enums import TaskPriority, TaskStatus
 
 MAX_FEATURE_HTML_MIB = 30
 MAX_FEATURE_HTML = MAX_FEATURE_HTML_MIB * 1024 * 1024
+
+
+MAX_REQUIREMENT_BYTES = 30 * 1024 * 1024
+REQUIREMENT_EXTENSIONS = {
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".rtf",
+    ".md", ".txt", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp",
+}
+
+
+class RequirementFileUpload(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    content_base64: str
+
+    @field_validator('name')
+    @classmethod
+    def document_filename(cls, value):
+        if (PurePath(value).suffix.lower() not in REQUIREMENT_EXTENSIONS or
+                any(not c.isprintable() or c in '/\\:*?"<>|' for c in value)):
+            raise ValueError('需求文档的文件名或格式不支持')
+        return value
 
 
 class _DocumentCheck(HTMLParser):
@@ -67,6 +88,7 @@ class TaskLedgerFields(BaseModel):
 
 
 class TaskCreate(TaskLedgerFields):
+    requirement_file: RequirementFileUpload | None = None
     feature_html: FeatureHtmlUpload | None = None
     project_id: int
     title: str = Field(min_length=1, max_length=20000)
@@ -81,6 +103,7 @@ class TaskCreate(TaskLedgerFields):
 
 
 class TaskUpdate(TaskLedgerFields):
+    requirement_file: RequirementFileUpload | None = None
     feature_html: FeatureHtmlUpload | None = None
     title: str | None = Field(default=None, min_length=1, max_length=20000)
     description: str | None = None
@@ -102,6 +125,7 @@ class TaskProductReleaseOut(BaseModel):
 
 
 class TaskOut(TaskLedgerFields):
+    requirement_file_name: str | None = None
     feature_html_name: str | None = None
     id: int
     project_id: int
