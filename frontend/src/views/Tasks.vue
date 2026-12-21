@@ -2,6 +2,10 @@
   <div class="tasks functional-workspace">
     <WorkspacePage title="任务分配">
       <template #actions>
+            <div v-if="auth.isPlatformAdmin" class="view-switch" role="group" aria-label="任务视图">
+              <button :aria-pressed="!ownerView" @click="showOwners = false"><el-icon><List /></el-icon>任务列表</button>
+              <button :aria-pressed="ownerView" @click="showOwners = true"><el-icon><User /></el-icon>负责人视图</button>
+            </div>
             <el-select v-model="pid" :disabled="dialog.visible || !!digestContext || releaseVisible" placeholder="选择项目" size="small" style="width:180px" @change="load">
               <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
@@ -9,7 +13,7 @@
               <el-date-picker v-model="dateRange" :disabled="versionFiltering" type="daterange" value-format="YYYY-MM-DD" size="small" style="width:280px" clearable :editable="false" aria-label="筛选任务日期范围" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" @change="load" />
             </div>
             <el-button v-if="canManage" size="small" @click="onCopy" :disabled="!pid || !singleDate" :title="singleDate ? '' : '请选择一个日期作为复制目标'">复制昨日</el-button>
-            <el-button type="primary" size="small" v-if="canManage" @click="openCreate" :disabled="!pid">新建任务</el-button>
+            <el-button type="primary" size="small" v-if="canManage" @click="openCreate()" :disabled="!pid">新建任务</el-button>
       </template>
       <template #filters>
         <el-input v-model="filters.keyword" clearable aria-label="搜索任务名称或负责人" placeholder="搜索任务、负责人、开发或卡点" style="width:260px" />
@@ -31,7 +35,12 @@
         <el-button link @click="resetFilters">重置筛选</el-button>
       </template>
       <template #selection>
-        <div class="ledger-summary">
+        <div v-if="ownerView" class="ledger-summary">
+          <span>筛选结果 <strong>{{ filteredTasks.length }}</strong> 项</span>
+          <span>未完成 <strong>{{ workload.open }}</strong> 项</span>
+          <span class="cl-hint">多人任务在各负责人名下分别计数，筛选总数已去重。测试完成、已上线和已关闭不计入未完成。</span>
+        </div>
+        <div v-else class="ledger-summary">
           <span>筛选结果 <strong>{{ filteredTasks.length }}</strong> 项</span>
           <span>测试完成/已上线 <strong>{{ filteredTasks.filter(t => ['ready_online','online'].includes(t.status)).length }}</strong></span>
           <span>风险/阻塞 <strong>{{ filteredTasks.filter(hasRisk).length }}</strong></span>
@@ -43,9 +52,12 @@
             <el-button v-if="canManage" size="small" :disabled="!releasableTasks.length || loading" @click="releaseRows = [...releasableTasks]; releaseVisible = true">填写发版记录（{{ releasableTasks.length }}）</el-button>
           </div>
         </div>
-        <p class="cl-hint">{{ versionFiltering ? '当前按归属版本查询全部日期的任务，日期范围不生效；清空归属版本后恢复日期筛选。' : singleDate ? '单日跟踪包含当日任务、历史尚未上线/关闭的任务，以及当日上线或关闭的任务；历史任务标注顺延日期。' : dateRange?.length === 2 ? '按分配日期范围筛选（含起止日期）；清空日期可查看全部台账。' : '当前展示全部日期的任务台账。' }} 空白风险与发版影响表示未评估。</p>
+        <p class="cl-hint">{{ versionFiltering ? '当前按归属版本查询全部日期的任务，日期范围不生效；清空归属版本后恢复日期筛选。' : singleDate ? '单日跟踪包含当日任务、历史尚未上线/关闭的任务，以及当日上线或关闭的任务；历史任务标注顺延日期。' : dateRange?.length === 2 ? '按分配日期范围筛选（含起止日期）；清空日期可查看全部台账。' : '当前展示全部日期的任务台账。' }}<span v-if="!ownerView"> 空白风险与发版影响表示未评估。</span></p>
       </template>
       <el-result v-if="loadError" icon="error" title="任务加载失败"><template #extra><el-button @click="load">重试</el-button></template></el-result>
+      <TaskOwnerView v-else-if="ownerView" :key="pid" :people="workload.people" :peak="workload.peak"
+                     :unassigned="workload.unassigned" :other="workload.other" :loading="loading"
+                     @detail="openDetail" @edit="openEdit" @create="openCreate" />
       <el-table v-else ref="taskTable" :data="filteredTasks" v-loading="loading" size="small" empty-text="没有符合条件的任务" row-key="id" @expand-change="onExpandChange" @selection-change="selection = $event">
         <el-table-column v-if="canManage" type="selection" width="42" fixed />
         <el-table-column type="expand" fixed>
@@ -317,7 +329,9 @@ import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
 import { useAppStore } from '@/store/app'
 import { listMembers, listTasks, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
-import { ArrowDown, InfoFilled } from '@element-plus/icons-vue'
+import TaskOwnerView from '@/components/TaskOwnerView.vue'
+import { ownerWorkload } from '@/utils/taskOwnerView'
+import { ArrowDown, InfoFilled, List, User } from '@element-plus/icons-vue'
 
 // 任务状态：待测 → 测试中 → 待上线 → 已上线；也可标记阻塞或关闭。
 const STATUS_META = TASK_STATUS
@@ -370,6 +384,10 @@ const initialFilters = () => ({ keyword: '', status: [], owner: [], priority: []
 const filters = reactive(initialFilters())
 const versionFiltering = computed(() => filters.version.length > 0)
 const filteredTasks = computed(() => filterLedger(tasks.value, filters))
+const showOwners = ref(false)
+const ownerView = computed(() => auth.isPlatformAdmin && showOwners.value)
+const workload = computed(() => ownerWorkload(filteredTasks.value, members.value, filters.owner))
+watch(ownerView, () => { selection.value = [] })
 const versionOptions = ref([])
 const versions = computed(() => versionOptions.value.map(option => option.version))
 const excludedEditVersions = ['20261112212203', '20261113214624', '20261125183109', '3.26.0']
@@ -408,7 +426,10 @@ const currentProject = computed(() => projects.value.find(p => p.id === pid.valu
 const appProductRelease = computed(() => currentProject.value?.name?.replace(/\s+/g, '').toLowerCase() === '纳米workapp端')
 const isApp = computed(() => currentProject.value?.platform_type === 'app' || appProductRelease.value)
 const subProducts = ref([])
-watch(pid, () => { filters.subProduct = '' })
+watch(pid, () => {
+  filters.subProduct = ''
+  filters.owner = []
+})
 const releasableTasks = computed(() => actionTasks.value.filter(t => t.status === 'online' && t.target_version && (appProductRelease.value || !t.release_record_id)))
 const digestContext = ref(null), releaseVisible = ref(false), releaseRows = ref([])
 watch(filters, () => { selection.value = []; taskTable.value?.clearSelection() })
@@ -556,7 +577,7 @@ function readRequirementFile(file) {
   })
 }
 
-function openCreate() {
+function openCreate(ownerId = null) {
   dialog.requirementFile = undefined
   dialog.savedRequirementName = ''
   dialog.featureFile = undefined
@@ -565,8 +586,8 @@ function openCreate() {
   dialog.id = null
   dialog.linked = false
   dialog.ingested = false
-  // 新建入口仅 canManage(admin/member)可见,均可自由选指派人,默认不预填。
-  Object.assign(form, { ...LEDGER_DEFAULTS, title: '', requirement_url: '', developer: '', module: '', priority: 'p2', assigned_to_ids: [], assigned_date: singleDate.value || localDate(), description: '', status: 'pending' })
+  // 仅从成员明细派任务时预填，普通新建仍留空。
+  Object.assign(form, { ...LEDGER_DEFAULTS, title: '', requirement_url: '', developer: '', module: '', priority: 'p2', assigned_to_ids: ownerId == null ? [] : [ownerId], assigned_date: singleDate.value || localDate(), description: '', status: 'pending' })
   dialog.visible = true
 }
 function openEdit(row) {
@@ -673,6 +694,9 @@ async function onCopy() {
 </script>
 
 <style scoped>
+.view-switch { display:inline-flex; padding:3px; gap:2px; background:var(--tech-panel-2); border:1px solid var(--tech-line); border-radius:9px; }
+.view-switch button { display:flex; align-items:center; gap:5px; padding:5px 10px; font-size:13px; color:var(--tech-muted); border:0; border-radius:6px; background:transparent; cursor:pointer; }
+.view-switch button[aria-pressed=true] { color:var(--el-color-primary); font-weight:600; background:var(--tech-panel); box-shadow:0 1px 4px #142c4719; }
 .feature-file { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:6px; width:100%; overflow-wrap:anywhere; }
 .feature-file label { position:relative; }
 .feature-file input { position:absolute; inset:0; opacity:0; width:100%; cursor:pointer; }

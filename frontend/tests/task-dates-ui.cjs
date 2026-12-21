@@ -14,12 +14,13 @@ const assert = require('node:assert/strict');
       let data = [];
       if (url.pathname === '/api/auth/me') data = { user: { id: 1, name: '管理员' }, is_platform_admin: true, memberships: [] };
       if (url.pathname === '/api/projects') data = [{ id: 1, name: '日期筛选回归项目' }];
-      if (url.pathname === '/api/projects/1/members') data = [{ user_id: 1, name: '管理员', username: 'admin' }];
+      if (url.pathname === '/api/projects/1/members') data = [{ user_id: 1, name: '管理员', username: 'admin', role: 'admin', user_status: 'active' }];
       if (url.pathname === '/api/tasks' || url.pathname === '/api/tasks/checklist-summary') {
-        const dates = [url.searchParams.get('start_date'), url.searchParams.get('end_date')].filter(Boolean);
+        const single = url.searchParams.get('date');
+        const dates = single ? [single] : [url.searchParams.get('start_date'), url.searchParams.get('end_date')].filter(Boolean);
         assert(!url.searchParams.has('dates') && !url.searchParams.has('dates[]'), 'range must use start/end parameters');
         requests.push({ path: url.pathname, dates });
-        if (delaySingle && dates.length === 2 && dates[0] === dates[1]) await new Promise(resolve => setTimeout(resolve, 800));
+        if (delaySingle && single) await new Promise(resolve => setTimeout(resolve, 800));
         data = url.pathname.endsWith('checklist-summary') ? { 1: { total: 1, passed: 1 } } : [{
           id: 1, title: dates.length ? `日期：${dates.join(',')}` : '全部日期任务',
           description: dates.length ? `日期：${dates.join(',')}` : '全部日期任务',
@@ -31,6 +32,7 @@ const assert = require('node:assert/strict');
     await page.goto((process.env.UI_BASE_URL || 'http://127.0.0.1:5196') + '/tasks');
     const table = page.locator('.el-table').first();
     await table.getByText(/日期：/).waitFor();
+    assert.equal(requests.find(r => r.path === '/api/tasks').dates.length, 1);
     const input = page.getByPlaceholder('开始日期');
     const editor = page.locator('.el-date-editor').first();
     const copy = page.getByRole('button', { name: '复制昨日', exact: true });
@@ -63,6 +65,11 @@ const assert = require('node:assert/strict');
     assert(selected[0].endsWith('-01') && selected[1].endsWith('-03'));
     assert.deepEqual(requests.filter(r => r.path.endsWith('checklist-summary')).at(-1).dates, selected);
     assert(await copy.isDisabled());
+
+    await page.getByRole('button', { name: '负责人视图', exact: true }).click();
+    await page.locator('.tasks-pane').getByText(/日期：.*-01,.*-03/).waitFor();
+    await page.getByRole('button', { name: '任务列表', exact: true }).click();
+    await table.getByText(/日期：.*-01,.*-03/).waitFor();
 
     // Cross-month selection must retain both actual endpoints.
     await input.click();
