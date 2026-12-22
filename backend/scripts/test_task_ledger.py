@@ -331,6 +331,91 @@ class LedgerTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(self.client.get(path, follow_redirects=False).status_code, 404)
 
+    def test_task_history_preserves_changes_ignores_noops_and_respects_project(self):
+        from app.models.task import TaskEvent
+        with patch("app.services.task_history._now", return_value=datetime(2026, 12, 21, 20, 1, 2)):
+            row = self.task(assigned_to_ids=[1,2], assigned_date='2026-12-26')
+        path = f"/api/tasks/{row['id']}"
+        def events():
+            return self.client.get(path).json()['data']['history']
+        self.assertNotIn('history', row)
+        self.assertEqual(events()[0]['time'], '2026-12-22T04:01:02+08:00')
+        self.assertEqual(events()[0]['to_owners'], '平台负责人、平台成员')
+        with patch('app.services.task_history._now', return_value=datetime(2026,12,22,6,3,4)):
+            for endpoint, body in [
+                ('/sync', {'status':'testing'}),
+                ('/sync', {'status':'testing'}),
+                ('/sync', {'status':'blocked','expected_status':'pending'}),
+                ('', {'description':'只是编辑说明'}),
+                ('', {'assigned_to_ids':[2], 'status':'blocked'}),
+                ('/sync', {'status':'online'}),
+                ('', {'assigned_to_ids':[]}),
+                ('', {'assigned_to_ids':[1]}),
+                ('', {'status':'testing'}),
+                ('', {'status':'ready_online'}),
+                ('', {'status':'online'}),
+                ('', {'status':'closed'}),
+                ('', {'status':'online'}),
+            ]:
+                response = self.client.patch(path+endpoint, json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.patch(path,json={'status':'testing','expected_status':'pending'}).status_code,409)
+        self.user_id = 3
+        history = events()
+        self.assertEqual([e['to_status'] for e in history],
+                         ['pending','testing','blocked',None,None,'testing','ready_online','online','closed','online'])
+        self.assertEqual(history[1]['source'], 'sync')
+        self.assertEqual(history[2]['from_status'], 'testing')
+        self.assertEqual(history[2]['actor'], '平台负责人')
+        self.assertEqual(history[2]['to_owners'], '平台成员')
+        self.assertEqual(history[3]['from_owners'], '平台成员')
+        self.assertIsNone(history[3]['to_owners'])
+        self.assertEqual(history[-1]['time'], '2026-12-22T14:03:04+08:00')
+        self.assertEqual(self.db.get(Task,row['id']).online_at,datetime(2026,12,22,6,3,4))
+        self.user_id = 4
+        self.assertEqual(self.client.get(path).status_code,403)
+        self.user_id = 1
+        self.assertEqual(self.client.delete(path).status_code,200)
+        self.assertFalse(self.db.query(TaskEvent).filter_by(task_id=row['id']).first())
+
+    def test_history_keeps_only_verified_legacy_times_on_reopen_and_duplicate(self):
+        from app.models.task import TaskEvent
+        from app.models import TaskAssignmentNotice
+        from uuid import uuid4
+        row = self.task()
+        tid = row['id']
+        path = f"/api/tasks/{tid}"
+        self.db.query(TaskEvent).filter_by(task_id=tid).delete()
+        task = self.db.get(Task,tid)
+        self.db.query(TaskAssignmentNotice).filter_by(task_id=tid).one().created_at = datetime(2025,1,1,3,10,6)
+        task.created_at = datetime(2025,1,1,3,10,5)
+        task.online_at = datetime(2025,1,2,22,11,6)
+        task.status = TaskStatus.testing
+        self.db.commit()
+        before = self.client.get(path).json()['data']['history']
+        self.assertEqual([e['kind'] for e in before], ['created','assignment','change'])
+        self.assertTrue(all(e['source']=='legacy' for e in before))
+        self.assertIsNone(before[0]['to_status'])
+        self.assertEqual(before[-1]['time'],'2025-01-03T06:11:06+08:00')
+        self.assertEqual(self.client.patch(path, json={'status':'online'}).status_code,200)
+        self.assertEqual(self.client.get(path).json()['data']['history'][:-1], before)
+        data = self.client.post('/api/tasks/duplicate',json={
+            'task_ids':[tid], 'project_id':1, 'request_id':str(uuid4())}).json()['data']
+        copy = self.client.get("/api/tasks/" + str(data['created_ids'][0])).json()['data']
+        self.assertEqual(len(copy['history']),1)
+        self.assertEqual(copy['history'][0]['source'],'duplicate')
+
+    def test_history_daily_report_only_records_actual_online_transition(self):
+        from app.api import reports
+        self.client.app.include_router(reports.router)
+        row = self.task()
+        for _ in range(2):
+            response = self.client.post('/api/daily-reports',json={
+                'task_id': row['id'], 'report_date': self.today, 'is_online': True, 'summary': '发布成功'})
+            self.assertEqual(response.status_code,200,response.text)
+        history = self.client.get(f"/api/tasks/{row['id']}").json()['data']['history']
+        self.assertEqual([(e['source'], e['to_status']) for e in history], [('manual','pending'),('report','online')])
+
     def test_requirement_file_lifecycle_and_project_permissions(self):
         url = 'https://example.org/requirement'
         data = b'%PDF-1.7\n\x00\xff'

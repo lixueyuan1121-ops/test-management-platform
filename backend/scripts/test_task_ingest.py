@@ -325,6 +325,21 @@ class IngestTests(unittest.TestCase):
         for name in ('title', 'description'):
             self.assertEqual(Task.__table__.c[name].type.compile(dialect=dialect()), 'MEDIUMTEXT')
 
+    def test_ingest_retry_assignment_and_transfer_history(self):
+        tid = self.ingest()['task']['id']
+        self.assertEqual(self.ingest()['task']['id'], tid)
+        self.assertEqual(self.update(tid, {'assigned_to': 3}).status_code, 200)
+        self.assertEqual(self.update(tid, {'assigned_to': 2}).status_code, 200)
+        self.assertEqual(self.update(tid, {'assigned_to_ids': []}).status_code, 200)
+        history = self.client.get(f'/api/tasks/{tid}', headers=self.headers).json()['data']['history']
+        self.assertEqual([e['to_status'] for e in history], ['unassigned','pending',None,'unassigned'])
+        self.assertEqual(history[0]['source'], 'ingest')
+        self.assertEqual(history[1]['from_status'], 'unassigned')
+        self.assertEqual(history[1]['to_owners'], '用户3')
+        self.assertEqual(history[2]['from_owners'], '用户3')
+        self.assertEqual(history[2]['to_owners'], '用户2')
+        self.assertIsNone(history[3]['to_owners'])
+
     def test_only_admin_may_assign_and_only_valid_project_members(self):
         tid = self.ingest()['task']['id']
         self.assertEqual(self.update(tid, {'assigned_to': 3}, uid=3).status_code, 403)

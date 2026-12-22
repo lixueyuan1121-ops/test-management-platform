@@ -279,14 +279,14 @@
             顺延自 {{ (detail.row.assigned_date || '').slice(5) }}
           </el-tag>
         </p>
+        <TaskHistory :events="detail.row.history" :loading="detail.loading" :failed="detail.failed"
+                     @retry="openDetail(detail.row)" />
         <p v-if="isApp" class="d-row"><span class="d-k">子产品</span>{{ detail.row.sub_product || '—' }}</p>
         <p class="d-row"><span class="d-k">模块</span> {{ detail.row.module || '—' }}</p>
         <p class="d-row"><span class="d-k">开发</span> {{ detail.row.developer || '—' }}</p>
         <p class="d-row"><span class="d-k">优先级</span> {{ (detail.row.priority || '').toUpperCase() || '—' }}</p>
         <p class="d-row"><span class="d-k">指派给</span> {{ detail.row.assigned_to_name || '待分配' }}</p>
         <p class="d-row"><span class="d-k">分配日期</span> {{ detail.row.assigned_date || '—' }}</p>
-        <p class="d-row"><span class="d-k">上线时间</span> {{ fmtDetailTime(detail.row.online_at) }}</p>
-        <p v-if="detail.row.status === 'closed'" class="d-row"><span class="d-k">关闭时间</span> {{ fmtDetailTime(detail.row.closed_at) }}</p>
         <p class="d-row"><span class="d-k">需求地址</span>
           <el-link v-if="detail.row.requirement_url" :href="detail.row.requirement_url" target="_blank" type="primary" :underline="false">{{ detail.row.requirement_url }}</el-link>
           <span v-else>—</span>
@@ -319,6 +319,7 @@
 <script setup>
 import { useRoute } from 'vue-router'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
+import TaskHistory from '@/components/TaskHistory.vue'
 import TaskLedgerFields from '@/components/TaskLedgerFields.vue'
 import TaskDigestDialog from '@/components/TaskDigestDialog.vue'
 import AppTaskReleaseDialog from '@/components/AppTaskReleaseDialog.vue'
@@ -330,7 +331,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
 import { useAppStore } from '@/store/app'
-import { listMembers, listTasks, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
+import { listMembers, listTasks, getTaskDetail, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
 import TaskOwnerView from '@/components/TaskOwnerView.vue'
 import { ownerWorkload } from '@/utils/taskOwnerView'
@@ -613,8 +614,25 @@ function openEdit(row) {
 }
 
 // ---- 任务详情（只读）----
-const detail = reactive({ visible: false, row: null })
-function openDetail(row) { detail.row = row; detail.visible = true }
+const detail = reactive({ visible: false, row: null, loading: false, failed: false })
+let detailRequest = 0
+async function openDetail(row) {
+  const request = ++detailRequest
+  Object.assign(detail, { row, visible: true, loading: true, failed: false })
+  try {
+    const fresh = await getTaskDetail(row.id)
+    if (request !== detailRequest) return
+    if (fresh.id !== row.id || !Array.isArray(fresh.history)) {
+      detail.failed = true
+      return
+    }
+    detail.row = { ...fresh, is_carried: row.is_carried }
+  } catch {
+    if (request === detailRequest) detail.failed = true
+  } finally {
+    if (request === detailRequest) detail.loading = false
+  }
+}
 function fmtDetailTime(s) {
   if (!s) return '—'
   return String(s).replace('T', ' ').slice(0, 16)

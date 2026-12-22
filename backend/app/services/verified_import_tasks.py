@@ -1,6 +1,7 @@
 """Task grouping for verified imports. Caller must hold the project write lock."""
 from datetime import date
-from app.models import Task
+from app.models import Task, User
+from app.services.task_history import record_creation
 
 
 def resolve_import_task(db, project_id, user_id, task_name):
@@ -11,5 +12,5 @@ def resolve_import_task(db, project_id, user_id, task_name):
                     assigned_to=user_id, assigned_date=date.today(),
                     description="Codex 实测用例导入关联任务")
         db.add(task)
-        db.flush()
+        record_creation(db, task, db.get(User, user_id), "import")
     return task

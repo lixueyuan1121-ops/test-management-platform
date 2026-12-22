@@ -42,6 +42,13 @@ def init_db() -> None:
     """
     _SKIP_TABLES = {"integration", "api_token", "integration_event"}
     tables = [t for t in Base.metadata.sorted_tables if t.name not in _SKIP_TABLES]
+    # 旧版建库脚本用 BIGINT，ORM 建库用 INT。新表外键必须与实际任务主键一致。
+    if engine.dialect.name == "mysql":
+        from sqlalchemy import inspect
+        inspector = inspect(engine)
+        if inspector.has_table("task") and not inspector.has_table("task_event"):
+            columns = inspector.get_columns("task")
+            Base.metadata.tables["task_event"].c.task_id.type = next(c["type"] for c in columns if c["name"] == "id")
     Base.metadata.create_all(bind=engine, tables=tables)
     from app.db.migrate import ensure_digest_direct_url, ensure_signcheck_columns
     ensure_digest_direct_url()

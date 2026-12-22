@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.models import Project, Task, User
 from app.schemas.common import ok
 from app.schemas.task import TaskIngest
+from app.services.task_history import record_creation
 from app.services.task_replay import claim_task_source
 
 router = APIRouter(prefix='/api/tasks', tags=['tasks'])
@@ -78,6 +79,7 @@ def ingest_task(body: TaskIngest, db: Session = Depends(get_db), user: User = De
                 status=TaskStatus.unassigned)
     db.add(task)
     try:
+        record_creation(db, task, user, "ingest")
         db.commit()
     except IntegrityError:
         # 并发重复推送由唯一索引兜底，重试不覆盖人工编辑/派单结果。

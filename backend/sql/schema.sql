@@ -117,6 +117,23 @@ CREATE TABLE `task` (
   CONSTRAINT `fk_task_to` FOREIGN KEY (`assigned_to`) REFERENCES `user`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 任务创建、派单和状态变更时间线（UTC）
+CREATE TABLE `task_event` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `task_id` BIGINT NOT NULL,
+  `occurred_at` DATETIME NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `source` VARCHAR(16) NOT NULL,
+  `actor` VARCHAR(255),
+  `from_status` VARCHAR(16),
+  `to_status` VARCHAR(16),
+  `from_owners` TEXT,
+  `to_owners` TEXT,
+  PRIMARY KEY (`id`),
+  KEY `ix_task_event_task_id` (`task_id`),
+  CONSTRAINT `fk_task_event_task` FOREIGN KEY (`task_id`) REFERENCES `task`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ---------- 提测消息与跨日复制的去重记录 ----------
 CREATE TABLE `task_source_receipt` (
   `source_key` VARCHAR(96) NOT NULL,

@@ -1,9 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.services.task_history import record_change
 from app.core.enums import ProjectRole, TaskStatus
 from app.db.session import get_db
 from app.models import DailyReport, Project, ProjectMember, RemainingIssue, Task, User
@@ -71,7 +72,7 @@ def upsert_report(
     user: User = Depends(get_current_user),
 ):
     """成员提交/更新日报。只能为自己被指派的任务提交。"""
-    task = db.get(Task, body.task_id)
+    task = db.get(Task, body.task_id, with_for_update=True, populate_existing=True)
     if not task:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="任务不存在")
     # 平台管理员或项目 admin/member 可提交（一般是任务指派人本人）
@@ -115,8 +116,9 @@ def upsert_report(
     # 已被人工在任务页接管(status_locked)则不覆盖,尊重人工设定(与 agent /sync 一致)。
     # 这是自动联动、非人工接管,故不置 status_locked(任务页手动仍可随时接管)。
     if body.is_online and not task.status_locked and task.status != TaskStatus.online:
+        previous_status = task.status
         task.status = TaskStatus.online
-        task.online_at = datetime.utcnow()   # 进入 online 刷时间戳(同 tasks._stamp_terminal 语义)
+        record_change(db, task, user, "report", previous_status)
     db.commit()
     db.refresh(rep)
     return ok(_to_out(db, rep))

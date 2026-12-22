@@ -86,6 +86,22 @@ class Task(Base):
         return list(dict.fromkeys(uid for uid in [self.assigned_to, *(a.user_id for a in self.assignees)] if uid is not None))
 
 
+class TaskEvent(Base):
+    """只在任务创建、负责人或状态变化时追加，时间按 UTC 存储。"""
+    __tablename__ = "task_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("task.id", ondelete="CASCADE"), index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16))
+    actor: Mapped[str | None] = mapped_column(String(255))
+    from_status: Mapped[str | None] = mapped_column(String(16))
+    to_status: Mapped[str | None] = mapped_column(String(16))
+    from_owners: Mapped[str | None] = mapped_column(Text)
+    to_owners: Mapped[str | None] = mapped_column(Text)
+
+
 class TaskProductRelease(Base):
     """同一任务可以分别归档至不同产品，需求数按任务和产品去重。"""
     __tablename__ = "task_product_release"

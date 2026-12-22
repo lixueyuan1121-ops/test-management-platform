@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import TaskStatus
 from app.db.session import engine
+from app.services.task_history import record_creation, record_change
 from app.models import Project, Task, TaskAssignee, User
 from app.schemas.task import TaskCreate, TaskUpdate
 from scripts.backfill_task_ledger import make_plan, normalized, scalar, FIELD_MAP, STATUS_MAP
@@ -134,13 +135,16 @@ def apply(db, plan, backup_path, result_path):
     with backup_path.open('x', encoding='utf-8') as f:
         json.dump(plan, f, ensure_ascii=False, indent=2)
     for task, values in parsed_updates:
+        previous_status = task.status
         if 'status' in values and values['status'] != task.status: task.status_locked = True
         for field, value in values.items(): setattr(task, field, value)
+        record_change(db, task, actor, "reconcile", previous_status)
     for r in plan['closes']:
         task = tasks[r['task_id']]
+        previous_status = task.status
         task.status = TaskStatus.closed
         task.status_locked = True
-        task.closed_at = datetime.utcnow()
+        record_change(db, task, actor, "reconcile", previous_status)
         task.close_note = r['close_note']
     created = []
     for r, body, status in parsed_creates:
@@ -149,7 +153,8 @@ def apply(db, plan, backup_path, result_path):
         task = Task(**values, assigned_by=actor.id, assigned_to=owner_ids[0] if owner_ids else None,
                     status=status, status_locked=True)
         task.assignees = [TaskAssignee(user_id=uid) for uid in owner_ids[1:]]
-        db.add(task); db.flush()
+        db.add(task)
+        record_creation(db, task, actor, "reconcile")
         created.append({'source_row': r['source_row'], 'task_id': task.id, 'title': task.title})
     db.flush()
     # Read stored precision (e.g. MySQL DATETIME truncates microseconds) before comparing.

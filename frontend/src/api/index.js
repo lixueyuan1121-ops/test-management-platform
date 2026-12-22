@@ -23,6 +23,7 @@ export const resetPassword = (id, data) => http.patch(`/users/${id}/password`, d
 
 // ===== P1: 任务 / 日报 / 统计 =====
 export const listTasks = (params) => http.get('/tasks', { params, paramsSerializer: { indexes: null } })
+export const getTaskDetail = (id) => http.get('/tasks/' + id, { silent: true })
 export const listTaskVersions = (project_id, withArchiveStatus = false) => http.get('/tasks/versions', { params: { project_id, with_archive_status: withArchiveStatus } })
 const taskUploadOptions = data => (data.feature_html || data.requirement_file) ? { timeout: 120000 } : undefined
 export async function downloadTaskRequirement(id, filename) {

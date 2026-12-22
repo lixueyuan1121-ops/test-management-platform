@@ -1,6 +1,6 @@
 import base64
 import hashlib
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Annotated
 from urllib.parse import quote
 
@@ -16,7 +16,8 @@ from app.models import ChecklistItem, Project, ProjectMember, ReleaseRecord, Tas
 from app.schemas.common import ok
 from app.schemas.task_ledger import DuplicateTasks
 from app.schemas.task import MAX_REQUIREMENT_BYTES, FeatureHtmlUpload, RequirementFileUpload, TaskCreate, TaskLedgerFields, TaskUpdate
-from app.models.task import TaskSourceReceipt
+from app.models.task import TaskEvent, TaskSourceReceipt
+from app.services.task_history import record_change, record_creation, task_history
 from app.services.task_replay import claim_task_source
 from app.services.task_dates import filter_task_dates
 
@@ -133,15 +134,6 @@ def _set_assignees(task: Task, ids):
     task.assignees = [existing.get(uid) or TaskAssignee(user_id=uid) for uid in ids[1:]]
 
 
-def _stamp_terminal(t: Task, new_status: TaskStatus) -> None:
-    """状态「变为」终态时刷新对应时间戳为最新时刻（每次进入 online/closed 都刷新，非首次固定）。
-    调用前提：new_status != t.status（确为一次状态变更）。"""
-    if new_status == TaskStatus.online:
-        t.online_at = datetime.utcnow()
-    elif new_status == TaskStatus.closed:
-        t.closed_at = datetime.utcnow()
-
-
 @router.get("")
 def list_tasks(
     project_id: int = Query(...),
@@ -206,7 +198,8 @@ def get_task(tid: int, db: Session = Depends(get_db), user: User = Depends(get_c
     if not task:
         raise HTTPException(404, detail="任务不存在")
     member = assert_project_role(db, user, task.project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
-    return ok({**_to_out(db, task), "can_upload_feature_report": member.role in (ProjectRole.admin, ProjectRole.member)})
+    return ok({**_to_out(db, task), "history": task_history(db, task),
+               "can_upload_feature_report": member.role in (ProjectRole.admin, ProjectRole.member)})
 
 
 @router.put("/{tid}/feature-report")
@@ -300,6 +293,7 @@ def create_task(
     _set_feature_html(t, body.feature_html)
     _set_assignees(t, ids)
     db.add(t)
+    record_creation(db, t, user)
     if ids:
         from app.services.task_assignment import queue_assignment
         t.assignment_revision = 1
@@ -339,7 +333,9 @@ def update_task(
     if 'assigned_to' in body.model_fields_set and body.assigned_to is None and body.assigned_to_ids is None:
         ids = []
     requested = ids is not None and (body.assigned_to_ids is not None or body.assigned_to != t.assigned_to)
-    assignment_changed = requested and set(ids) != set(t.assigned_to_ids)
+    previous_owners = t.assigned_to_ids
+    previous_status = t.status
+    assignment_changed = requested and set(ids) != set(previous_owners)
     if t.ingest_key and assignment_changed:
         assert_project_role(db, user, t.project_id, (ProjectRole.admin,))
         for uid in ids:
@@ -393,9 +389,9 @@ def update_task(
     # 人工真正改变 status 即置锁，标记已被人工接管——此后 agent 的 /sync 不再覆盖，
     # 人工自己仍可继续经本端点修改。只编辑备注的客户端不应传 status。
     if new_status is not None and new_status != t.status:
-        _stamp_terminal(t, new_status)   # 变为 online/closed 刷新对应时间戳
         t.status = new_status
         t.status_locked = True  # 人工接管标记
+    record_change(db, t, user, "manual", previous_status, previous_owners)
     if assignment_changed:
         from app.services.task_assignment import queue_assignment
         queue_assignment(db, t, user)
@@ -420,7 +416,7 @@ def sync_task_status(
     agent 走本端点。若 status_locked 为真（已被人工接管），忽略传入 status，保留现状；
     未锁时才写入 status，且不置锁（自动同步不算人工接管，人工随后仍可接管）。
     """
-    t = db.get(Task, tid)
+    t = db.get(Task, tid, with_for_update=True, populate_existing=True)
     if not t:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="任务不存在")
     assert_project_role(db, user, t.project_id, (ProjectRole.admin,))
@@ -432,8 +428,9 @@ def sync_task_status(
             candidate = candidate.filter(Task.status == body.expected_status)
         if new_status in (TaskStatus.testing, TaskStatus.pending):
             candidate = candidate.filter(Task.status != TaskStatus.ready_online)
-        if candidate.update({Task.status: new_status}, synchronize_session=False):
-            _stamp_terminal(t, new_status)
+        previous_status = t.status
+        if candidate.filter(Task.status == previous_status).update({Task.status: new_status}, synchronize_session="evaluate"):
+            record_change(db, t, user, "sync", previous_status)
     db.commit()
     db.refresh(t)
     return ok(_to_out(db, t))
@@ -455,6 +452,8 @@ def delete_task(
     # The source itself can no longer be copied. Release its copy keys so a
     # new unrelated source can safely reuse a SQLite integer task ID.
     db.query(TaskSourceReceipt).filter_by(copy_source_id=tid).delete(synchronize_session=False)
+    # SQLite 缺省不启用外键级联，防止复用任务编号时串入旧记录。
+    db.query(TaskEvent).filter_by(task_id=tid).delete(synchronize_session=False)
     db.delete(t)
     db.commit()
     return ok({"deleted": tid})
@@ -504,7 +503,7 @@ def duplicate_tasks(body: DuplicateTasks, db: Session = Depends(get_db), user: U
         task.closed_at = source.closed_at if source.status == TaskStatus.closed else None
         task.status_locked = source.status_locked
         db.add(task)
-        db.flush()
+        record_creation(db, task, user, "duplicate")
         # 同一测试点在新任务下有独立的执行状态和执行记录。
         db.execute(insert(ChecklistItem).from_select(
             ["task_id", "project_id", "test_case_id"],
@@ -537,7 +536,7 @@ def copy_yesterday(
             continue
         t = _copy_task(s, user.id, target_date, TaskStatus.pending)
         db.add(t)
-        db.flush()
+        record_creation(db, t, user, "copy")
         db.expire(s, ["feature_html", "requirement_file"])
         created += 1
     db.commit()

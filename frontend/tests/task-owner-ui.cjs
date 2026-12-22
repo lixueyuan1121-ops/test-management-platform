@@ -24,7 +24,7 @@ const path = require('node:path')
   for (let id=4;id<=8;id++) {
     for (const state of ['testing','waiting_fix','pending','testing','regressing','blocked','paused'].slice(0,id-1)) task('测试场景 '+rows.length,state,[id])
   }
-  let platformAdmin = true, assigned
+  let platformAdmin = true, assigned, detailAttempts = 0
   const btn = (node,name) => node.getByRole('button',{ name, exact:true })
   page.on('pageerror', e => errors.push(e.message))
   page.setDefaultTimeout(4500)
@@ -42,6 +42,14 @@ const path = require('node:path')
       if (key==='/api/projects') data=[{id:1,name:'演示项目 PC端'},{id:2,name:'演示项目 APP端',platform_type:'app'}]
       if (key==='/api/projects/1/members') data=members
       if (key==='/api/projects/2/members') data=[{ ...members[0], user_id:20, name:'新项目成员' }]
+      if (key==='/api/tasks/6') {
+        if (!detailAttempts++) return route.fulfill({status:503,json:{code:503,msg:'重试'}})
+        data = { ...rows.find(r => r.id === 6), history: [
+          { time:'2026-12-18T08:12:04+08:00', kind:'created', source:'legacy' },
+          { time:'2026-12-18T10:11:46+08:00', kind:'change', source:'manual',
+            actor:'郑明', from_status:'testing', to_status:'blocked' },
+        ] }
+      }
       if (key==='/api/tasks/checklist-summary') data={1:{passed:6,total:10}}
       if (key==='/api/tasks' && req.method()==='POST') {
         assigned=req.postDataJSON()
@@ -70,6 +78,12 @@ const path = require('node:path')
     await page.locator('.task-link').first().click()
     const dialog = page.getByRole('dialog')
     await dialog.getByText('任务详情',{exact:true}).waitFor()
+    await btn(dialog,'重试').click()
+    const history = dialog.getByRole('region',{name:'任务变更记录'})
+    await history.getByText(/早期记录不完整/).waitFor()
+    assert.deepEqual(await history.locator('time').allTextContents(), ['2026-12-18 10:11:46','2026-12-18 08:12:04'])
+    assert.match(await history.innerText(), /测试中\s*→\s*阻塞/)
+    assert.equal(detailAttempts,2)
     await page.keyboard.press('Escape')
     await dialog.waitFor({state:'hidden'})
     await page.locator('.queue').first().click()
