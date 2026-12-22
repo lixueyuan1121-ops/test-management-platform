@@ -16,7 +16,7 @@
             <el-button type="primary" size="small" v-if="canManage" @click="openCreate()" :disabled="!pid">新建任务</el-button>
       </template>
       <template #filters>
-        <el-input v-model="filters.keyword" clearable aria-label="搜索任务名称或负责人" placeholder="搜索任务、负责人、开发或卡点" style="width:260px" />
+        <el-input v-model="filters.keyword" clearable aria-label="搜索任务ID、名称或负责人" placeholder="搜索任务ID、任务、负责人或卡点" style="width:280px" />
         <el-select v-model="filters.status" multiple collapse-tags collapse-tags-tooltip clearable aria-label="筛选任务状态" placeholder="全部状态" style="width:180px"><el-option v-for="(meta, key) in STATUS_META" :key="key" :label="meta.label" :value="key" /></el-select>
         <el-select v-model="filters.owner" multiple collapse-tags collapse-tags-tooltip clearable filterable placeholder="测试负责人" aria-label="筛选测试负责人" style="width:180px">
           <template #label="{ value, label }">{{ members.find(m => m.user_id === value)?.name || label }}</template>
@@ -121,6 +121,7 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column prop="id" label="任务ID" width="100" fixed />
         <el-table-column prop="title" label="功能/需求" min-width="260" fixed show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag v-if="row.is_carried" size="small" type="warning" effect="light" style="margin-right:6px">
@@ -194,6 +195,7 @@
 
     <el-dialog v-if="dialog.visible" v-model="dialog.visible" :title="dialog.id ? '编辑任务' : '新建任务'" width="min(720px, 96vw)" :close-on-click-modal="false" :show-close="!dialog.saving" :close-on-press-escape="!dialog.saving">
       <el-form :model="form" :disabled="dialog.saving" label-width="116px">
+        <el-form-item v-if="dialog.id" label="任务ID"><span>{{ dialog.id }}</span></el-form-item>
         <el-form-item label="功能/需求" required><el-input v-model="form.title" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" maxlength="20000" show-word-limit /></el-form-item>
         <el-form-item label="功能说明">
           <el-input v-model="form.feature_description" type="textarea" :rows="2" maxlength="10000" placeholder="填写功能说明" />
@@ -260,6 +262,7 @@
     <!-- 任务详情抽屉（只读回溯）-->
     <el-drawer v-model="detail.visible" title="任务详情" size="min(640px, 100vw)">
       <div v-if="detail.row" class="detail">
+        <p class="d-row"><span class="d-k">任务ID</span> {{ detail.row.id }}</p>
         <p v-if="detail.row.is_ingested" class="d-row"><span class="d-k">任务来源</span> 机器人自动录入</p>
         <p class="d-row"><span class="d-k">功能/需求</span></p>
         <pre class="d-pre">{{ detail.row.title || '—' }}</pre>

@@ -57,6 +57,7 @@
           <el-button link type="primary" size="small" @click="emit('edit', row)">{{ focus === unassigned && !['ready_online','online','closed'].includes(row.status) ? '分配' : '编辑' }}</el-button>
         </div>
         <div class="meta">
+          <span>任务ID {{ row.id }}</span>
           <b v-if="row.priority" :class="{ urgent: ['p0','p1'].includes(row.priority) }">{{ row.priority.toUpperCase() }}</b>
           <span v-if="row.sub_product">{{ row.sub_product }}</span>
           <span v-if="row.target_version">{{ row.target_version }}</span>

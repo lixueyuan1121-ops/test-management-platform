@@ -15,7 +15,7 @@ from app.db.session import get_db
 from app.models import ChecklistItem, Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
 from app.schemas.common import ok
 from app.schemas.task_ledger import DuplicateTasks
-from app.schemas.task import MAX_REQUIREMENT_BYTES, RequirementFileUpload, TaskCreate, TaskLedgerFields, TaskUpdate
+from app.schemas.task import MAX_REQUIREMENT_BYTES, FeatureHtmlUpload, RequirementFileUpload, TaskCreate, TaskLedgerFields, TaskUpdate
 from app.models.task import TaskSourceReceipt
 from app.services.task_replay import claim_task_source
 from app.services.task_dates import filter_task_dates
@@ -195,6 +195,58 @@ def list_task_versions(
         rows = query.add_columns(archived).distinct().order_by(Task.target_version).all()
         return ok([{'version': version, 'archived': bool(is_archived)} for version, is_archived in rows])
     return ok([version for (version,) in query.distinct().order_by(Task.target_version)])
+
+
+@router.get("/{tid}")
+def get_task(tid: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """按任务 ID 核对报告归属；不返回附件正文。"""
+    task = db.get(Task, tid)
+    if not task:
+        raise HTTPException(404, detail="任务不存在")
+    member = assert_project_role(db, user, task.project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
+    return ok({**_to_out(db, task), "can_upload_feature_report": member.role in (ProjectRole.admin, ProjectRole.member)})
+
+
+@router.put("/{tid}/feature-report")
+def upload_feature_report(
+    tid: int, body: FeatureHtmlUpload,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """上传功能报告到编辑任务的「上传本地 HTML」附件槽，仅更新该附件。
+
+    使用普通用户 Bearer token，权限与编辑任务一致。同名同内容重试不重复写入；
+    不改变任务状态、负责人、功能说明文字，也不触发派单通知。
+    """
+    task = db.get(Task, tid, with_for_update=True, populate_existing=True)
+    if not task:
+        raise HTTPException(404, detail="任务不存在")
+    assert_project_role(db, user, task.project_id, (ProjectRole.admin, ProjectRole.member))
+    data = body.content.encode("utf-8")
+    checksum = hashlib.sha256(data).hexdigest()
+    unchanged = task.feature_html_name == body.name and task.feature_html_hash == checksum
+    if not unchanged:
+        _set_feature_html(task, body)
+    db.commit()
+    return ok({
+        "task_id": task.id, "task_title": task.title, "project_id": task.project_id,
+        "filename": task.feature_html_name, "sha256": task.feature_html_hash,
+        "size_bytes": len(data), "unchanged": unchanged,
+    })
+
+
+@router.get("/{tid}/feature-report")
+def download_feature_report(tid: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    task = db.get(Task, tid)
+    if not task:
+        raise HTTPException(404, detail="任务不存在")
+    assert_project_role(db, user, task.project_id, (ProjectRole.admin, ProjectRole.member, ProjectRole.guest))
+    if not task.feature_html_name or not task.feature_html:
+        raise HTTPException(404, detail="任务尚未上传功能报告")
+    return Response(task.feature_html, media_type="text/html; charset=utf-8", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(task.feature_html_name, safe=""),
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+    })
 
 
 @router.get("/{tid}/requirement-file")

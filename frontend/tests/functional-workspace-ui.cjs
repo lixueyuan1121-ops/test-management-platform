@@ -47,7 +47,7 @@ const assert = require('node:assert/strict');
     assert(heading.y >= 55 && heading.y < 85);
     await page.screenshot({ path: '/tmp/functional-plans-desktop.png' });
     await page.goto(`${base}/tasks`);
-    await page.getByRole('textbox', { name: '搜索任务名称或负责人' }).fill('张三');
+    await page.getByRole('textbox', { name: '搜索任务ID、名称或负责人' }).fill('张三');
     await page.getByText('共 1 个任务', { exact: true }).waitFor();
     assert.equal(await page.locator('.el-table__body-wrapper tbody tr').count(), 1);
     await page.goto(`${base}/case-library`);

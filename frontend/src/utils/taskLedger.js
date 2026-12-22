@@ -46,7 +46,7 @@ export const hasRisk = row => ['red', 'yellow'].includes(row.risk_level) || ['bl
 export function filterLedger(tasks, filters) {
   const keyword = filters.keyword.trim().toLocaleLowerCase()
   return tasks.filter(row =>
-    [row.title, row.description, row.assigned_to_name, row.developer, row.progress_note, row.next_action, row.action_owner]
+    [row.id, row.title, row.description, row.assigned_to_name, row.developer, row.progress_note, row.next_action, row.action_owner]
       .filter(Boolean).join(' ').toLocaleLowerCase().includes(keyword) &&
     (!filters.status.length || filters.status.includes(row.status)) &&
     (!filters.owner.length || filters.owner.some(id => id === '__unset' ? !row.assigned_to_ids?.length && row.assigned_to == null : (row.assigned_to_ids || [row.assigned_to]).includes(id))) &&
