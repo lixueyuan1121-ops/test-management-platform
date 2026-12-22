@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.api.auth import router as auth_router
+from app.api.checklist import router as checklist_router
 from app.api.tasks import router as tasks_router
 from app.core.enums import ProjectRole, TaskStatus
 from app.core.security import hash_password
@@ -42,6 +43,8 @@ class FeatureReportTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(auth_router)
         app.include_router(tasks_router)
+        # Match production registration order: task details precede checklist routes.
+        app.include_router(checklist_router)
         app.dependency_overrides[get_db] = lambda: self.db
         self.client = TestClient(app)
         self.path = f'/api/tasks/{self.task.id}/feature-report'
@@ -90,6 +93,16 @@ class FeatureReportTests(unittest.TestCase):
         self.assertEqual(self.client.put(self.path, headers=headers, json=newer).status_code, 200)
         self.assertEqual(self.client.get(self.path, headers=headers).content, newer['content'].encode())
         self.assertEqual(self.db.query(Task).count(), 1)
+
+    def test_task_lookup_does_not_shadow_checklist_summary(self):
+        headers = self.headers()
+        summary = self.client.get('/api/tasks/checklist-summary',
+                                  params={'project_id': self.project.id}, headers=headers)
+        self.assertEqual(summary.status_code, 200, summary.text)
+        self.assertEqual(summary.json()['data'], {})
+        lookup = self.client.get(f'/api/tasks/{self.task.id}', headers=headers)
+        self.assertEqual(lookup.status_code, 200, lookup.text)
+        self.assertEqual(lookup.json()['data']['id'], self.task.id)
 
     def test_permissions_and_missing_tasks(self):
         self.assertIn(self.client.put(self.path, json=self.report).status_code, (401, 403))

@@ -197,7 +197,9 @@ def list_task_versions(
     return ok([version for (version,) in query.distinct().order_by(Task.target_version)])
 
 
-@router.get("/{tid}")
+# Match numeric IDs at routing time, so later routers can serve static task paths
+# such as /api/tasks/checklist-summary instead of validating them as IDs.
+@router.get("/{tid:int}")
 def get_task(tid: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """按任务 ID 核对报告归属；不返回附件正文。"""
     task = db.get(Task, tid)
