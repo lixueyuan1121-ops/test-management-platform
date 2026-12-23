@@ -9,6 +9,10 @@ from app.services.task_feature_manual import BACKEND, ManualError, merge_manual
 SUITE = Path(os.environ.get("TASK_REPORT_SUITE_DIR") or BACKEND / ".skills/tuitui-report-suite")
 
 
+PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0l"
+       "EQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+
 def source(name, title, body):
     html = f"<html><head><title>{title}</title></head><body>{body}</body></html>"
     return name, html.encode()
@@ -37,6 +41,64 @@ class DraftManualTests(unittest.TestCase):
         html = merge_manual([report])
         self.assertIn("已记录的操作步骤", html)
         self.assertNotIn("待确认", html)
+
+    def test_browser_saved_report_keeps_steps_caption_links_and_three_embedded_screenshots(self):
+        local = "./纳米work动态网站功能报告_files/截图_20261223_205943_594.png"
+        report = source("纳米work动态网站功能报告.html", "动态网站",
+                        '<main><article><h2>动态网站</h2><div class="steps"><section>'
+                        '<h4>1. 发送制作并发布需求</h4><p>说明网站用途，发送任务。</p>'
+                        f'<figure><img src="{local}"><figcaption>查看生成的页面卡片</figcaption></figure>'
+                        '</section></div>' + f'<figure><img src="{PNG}"></figure>' * 3 +
+                        '<a href="https://example.org/demo">查看案例</a></article></main>')
+        html = merge_manual([report])
+        self.assertIn("1. 发送制作并发布需求", html)
+        self.assertIn("说明网站用途，发送任务。", html)
+        self.assertIn("查看生成的页面卡片", html)
+        self.assertIn("https://example.org/demo", html)
+        self.assertNotIn("_files/", html)
+        self.assertEqual(html.count("<img "), 3)
+        self.assertEqual(html.count(PNG), 3)
+        self.assertIn(local.encode(), report[1])
+
+    def test_no_silent_loss_of_all_images_or_uncaptioned_step(self):
+        for body in (
+            '<article><figure><img src="./报告_files/a.png"><figcaption>截图</figcaption></figure></article>'
+            f'<article><img src="{PNG}"></article>',
+            f'<article><img src="{PNG}"><figure><img src="报告_files/a.png"></figure></article>',
+        ):
+            with self.subTest(body=body), self.assertRaisesRegex(ManualError, "截图须内嵌"):
+                merge_manual([source("缺图.html", "定稿", body)])
+
+    def test_preview_outside_article_does_not_block_real_screenshots(self):
+        report = source("动态网站.html", "动态网站",
+                        '<header><img src="logo.png"></header>'
+                        f'<article><h2>动态网站</h2><p>发布后查看结果</p><img alt="结果" src="{PNG}"></article>'
+                        '<div id="lightbox"><img id="lightboxImg" alt="大图预览" src=""></div>')
+        html = merge_manual([report, source("下一项.html", "下一项", "<article><h2>下一项</h2></article>")])
+        self.assertIn("01 · 动态网站", html)
+        self.assertIn("02 · 下一项", html)
+        self.assertIn("发布后查看结果", html)
+        self.assertEqual(html.count(PNG), 1)
+        self.assertNotIn("大图预览", html)
+        self.assertNotIn("logo.png", html)
+
+    def test_main_and_body_keep_embedded_images_but_not_discarded_controls(self):
+        for tag in ("main", "div"):
+            with self.subTest(tag=tag):
+                report = source("详情.html", "详情",
+                                f'<{tag}><button><img src="icon.png"></button>'
+                                f'<img data-src="{PNG}" alt="演示截图"></{tag}>')
+                html = merge_manual([report])
+                self.assertEqual(html.count(PNG), 1)
+                self.assertNotIn("icon.png", html)
+
+    def test_required_screenshot_still_fails_closed(self):
+        for src in ("", "file:///tmp/missing.png", "https://example.invalid/a.png"):
+            with self.subTest(src=src):
+                report = source("缺图.html", "定稿",
+                                f'<article><img src="{PNG}"><figure><img src="{src}" alt="操作步骤截图"><figcaption>图注</figcaption></figure></article>')
+                with self.assertRaisesRegex(ManualError, "缺图.html.*截图须内嵌"):
+                    merge_manual([report])
 
     def test_other_attachment_errors_still_stop_publication(self):
         draft = source("搜索.html", "草稿", "<article>未确认</article>")

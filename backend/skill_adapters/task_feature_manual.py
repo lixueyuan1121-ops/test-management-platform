@@ -1,6 +1,7 @@
 """Run the installed merger/cleaner on uploaded, self-contained HTML documents."""
 from html import escape
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,6 +11,57 @@ STATIC_TAGS = set(("html body title main article section div span p h1 h2 h3 h4 
                    "a img figure figcaption ol ul li dl dt dd table caption thead tbody tfoot "
                    "tr th td br hr blockquote pre code strong b em i u s small sup sub "
                    "details summary kbd mark time").split())
+
+
+# 浏览器「网页，全部」导出的同级资源目录。只识别引用，不解析或打开其路径。
+LOCAL_SIDECAR = re.compile(r"(?:\./)?[^/\\:?#]+_files/[^/\\:?#]+\.(?:png|jpe?g|webp|gif)", re.I)
+
+
+def chapter_images(root, merger):
+    """按合并器选章规则找正文截图。模板外壳、按钮和预览层不一定进入手册。"""
+    chapters = list(root.walk("article"))
+    if not chapters:
+        chapters = [next(root.walk("main"), None) or next(root.walk("body"), None) or root]
+
+    def images(node):
+        for child in node.children:
+            if not isinstance(child, merger.Element) or child.tag in merger.DISCARD or child.tag == "iframe":
+                continue
+            if child.tag == "img":
+                yield node, child
+            else:
+                yield from images(child)
+
+    sources = {}
+    for chapter in chapters:
+        missing = []
+        has_embedded = False
+        for parent, image in images(chapter):
+            src = embedded_image(image.attrs)
+            if src:
+                sources[image] = src
+                has_embedded = True
+            else:
+                missing.append((parent, image))
+        for parent, image in missing:
+            # 仅在本章仍有内嵌截图且缺图有文字说明时，去掉随网页另存的失效引用。
+            # 不删除 figure 或 figcaption；原始附件不参与改写。
+            src = (image.attrs.get("src") or "").strip()
+            if (has_embedded and parent.tag == "figure" and LOCAL_SIDECAR.fullmatch(src)
+                    and any(c.text().strip() for c in parent.walk("figcaption"))):
+                parent.children.remove(image)
+            else:
+                raise ValueError("截图须内嵌在 HTML 文件中，请重新导出单文件 HTML")
+    return sources
+
+
+def embedded_image(attrs):
+    # 懒加载模板有时把内嵌原图放在 data-src。仍由合并器校验 Base64 和图片文件头。
+    for key in ("src", "data-src", "data-original"):
+        value = (attrs.get(key) or "").strip()
+        if value.startswith("data:image/"):
+            return value
+    return None
 
 
 def prepare_source(path, merger):
@@ -27,6 +79,7 @@ def prepare_source(path, merger):
             # Some final reports retain an empty template slot. The upstream merger
             # treats the class name alone as a draft, even when the slot is empty.
             node.attrs["class"] = " ".join(c for c in classes if c != "draft-banner")
+    screenshots = chapter_images(parser.root, merger)
     for node in parser.root.walk():
         if node.tag not in STATIC_TAGS | merger.DISCARD | {"iframe"}:
             node.tag = "div"
@@ -36,11 +89,9 @@ def prepare_source(path, merger):
             url = (attrs.get("href") or "").strip()
             if url.startswith("#") or urlsplit(url).scheme.lower() in ("https", "http"):
                 node.attrs["href"] = url
-        if node.tag == "img":
-            src = attrs.get("src") or ""
-            if not src.startswith("data:image/"):
-                raise ValueError("截图须内嵌在 HTML 文件中，请重新导出单文件 HTML")
-            node.attrs["src"] = src
+        # 始终清除非正文图片的原始地址，不能让下游尝试联网或读取服务器文件。
+        if node in screenshots:
+            node.attrs["src"] = screenshots[node]
         if node.tag == "iframe" and (attrs.get("src") or "").startswith("https://"):
             node.attrs["src"] = attrs["src"]
     if not any(next(parser.root.walk(tag), None) for tag in ("article", "main", "body")):
