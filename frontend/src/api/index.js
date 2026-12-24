@@ -36,6 +36,16 @@ export async function downloadTaskRequirement(id, filename) {
     throw new Error(await _blobErrorMsg(error))
   }
 }
+export async function downloadTaskFeatureReport(id, filename) {
+  try {
+    const response = await http.get('/tasks/' + id + '/feature-report', {
+      responseType: 'blob', returnResponse: true, silent: true, timeout: 120000,
+    })
+    _saveBlob(response.data, _filenameFromResp(response, filename))
+  } catch (error) {
+    throw new Error(await _blobErrorMsg(error))
+  }
+}
 export const createTask = (data) => http.post('/tasks', data, taskUploadOptions(data))
 export const updateTask = (id, data) => http.patch(`/tasks/${id}`, data, taskUploadOptions(data))
 export const deleteTask = (id) => http.delete(`/tasks/${id}`)

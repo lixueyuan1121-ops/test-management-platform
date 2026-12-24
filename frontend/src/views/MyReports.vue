@@ -19,6 +19,12 @@
             <span v-else-if="!row.requirement_url">-</span>
           </template>
         </el-table-column>
+        <el-table-column label="功能报告" width="120">
+          <template #default="{ row }">
+            <TaskFeatureReportDownload v-if="row.feature_html_name" :task-id="row.id" :filename="row.feature_html_name">下载报告</TaskFeatureReportDownload>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="已报进度" width="180">
           <template #default="{ row }">
             <el-progress :percentage="row._progress ?? 0" :status="row._progress >= 100 ? 'success' : ''" />
@@ -172,6 +178,7 @@ import {
   getTaskChecklist, attachChecklist, updateChecklistItem, checklistItemToIssue, listAdoptableCases, listCases,
 } from '@/api'
 import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
+import TaskFeatureReportDownload from '@/components/TaskFeatureReportDownload.vue'
 import { useAppStore } from '@/store/app'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'
 

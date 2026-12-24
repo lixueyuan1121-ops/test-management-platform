@@ -143,6 +143,12 @@
             <span v-else-if="!row.requirement_url">-</span>
           </template>
         </el-table-column>
+        <el-table-column label="功能报告" width="120">
+          <template #default="{ row }">
+            <TaskFeatureReportDownload v-if="row.feature_html_name" :task-id="row.id" :filename="row.feature_html_name">下载报告</TaskFeatureReportDownload>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="priority" label="优先级" width="80"><template #default="{row}">{{ row.priority?.toUpperCase() }}</template></el-table-column>
         <el-table-column label="测试负责人" width="145" show-overflow-tooltip><template #default="{row}">{{ taskOwners(row) }}</template></el-table-column>
         <el-table-column label="状态" width="120">
@@ -205,6 +211,7 @@
               <input type="file" accept=".html,.htm,text/html" aria-label="上传功能说明 HTML" :disabled="dialog.saving" @change="chooseFeatureFile" />
             </label>
             <span v-if="featureFilename">{{ featureFilename }}</span>
+            <TaskFeatureReportDownload v-if="dialog.id && dialog.savedFeatureName && !dialog.featureFile" :task-id="dialog.id" :filename="dialog.savedFeatureName">下载报告</TaskFeatureReportDownload>
             <el-button v-if="featureFilename" link :disabled="dialog.saving" @click="dialog.featureFile = null">移除</el-button>
           </div>
           <small class="cl-hint">支持内嵌截图的 UTF-8 HTML，单个文件最大 {{ maxFeatureHtmlMiB }} MiB，发布日报时所选附件合计最多 60 MiB。</small>
@@ -269,7 +276,11 @@
         <template v-if="detail.row.feature_description || detail.row.feature_html_name">
           <p class="d-row"><span class="d-k">功能说明</span></p>
           <pre v-if="detail.row.feature_description" class="d-pre">{{ detail.row.feature_description }}</pre>
-          <p v-if="detail.row.feature_html_name">{{ detail.row.feature_html_name }}</p>
+          <p v-if="detail.row.feature_html_name" class="d-row">
+            <span class="d-k">报告附件</span>
+            <TaskFeatureReportDownload :task-id="detail.row.id" :filename="detail.row.feature_html_name">下载报告</TaskFeatureReportDownload>
+            <span class="cl-hint">{{ detail.row.feature_html_name }}</span>
+          </p>
         </template>
         <p class="d-row"><span class="d-k">状态</span>
           <el-tag :type="STATUS_META[detail.row.status]?.type || 'info'" effect="light" size="small">
@@ -330,6 +341,7 @@ import '@/styles/workspace-overlays.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import TaskRequirementDownload from '@/components/TaskRequirementDownload.vue'
+import TaskFeatureReportDownload from '@/components/TaskFeatureReportDownload.vue'
 import { useAppStore } from '@/store/app'
 import { listMembers, listTasks, getTaskDetail, listTaskVersions, listReleaseProducts, createTask, updateTask, deleteTask, duplicateTasks, copyYesterday, getChecklistSummary, getTaskChecklist, enqueueExec, listMyDevices } from '@/api'
 import { pickDefaultProjectId, setLastProjectId } from '@/utils/lastProject'

@@ -106,9 +106,14 @@ class FeatureReportTests(unittest.TestCase):
 
     def test_permissions_and_missing_tasks(self):
         self.assertIn(self.client.put(self.path, json=self.report).status_code, (401, 403))
+        member_headers = self.headers('member')
+        self.assertEqual(self.client.put(self.path, headers=member_headers, json=self.report).status_code, 200)
         for username in ('guest', 'outsider'):
             headers = self.headers(username)
             self.assertEqual(self.client.put(self.path, headers=headers, json=self.report).status_code, 403)
+        guest_download = self.client.get(self.path, headers=self.headers('guest'))
+        self.assertEqual(guest_download.status_code, 200)
+        self.assertEqual(guest_download.content, self.report['content'].encode())
         lookup = self.client.get(f'/api/tasks/{self.task.id}', headers=self.headers('guest')).json()['data']
         self.assertFalse(lookup['can_upload_feature_report'])
         self.assertEqual(self.client.get(f'/api/tasks/{self.task.id}', headers=self.headers('outsider')).status_code, 403)
