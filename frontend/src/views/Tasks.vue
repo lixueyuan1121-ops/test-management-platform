@@ -130,11 +130,9 @@
             {{ row.title || row.description || '—' }}
           </template>
         </el-table-column>
-        <el-table-column prop="assigned_date" label="日期" width="110" />
         <el-table-column v-if="isApp" prop="sub_product" label="子产品" width="175" show-overflow-tooltip>
           <template #default="{ row }">{{ row.sub_product || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="developer" label="开发负责人" width="100" />
         <el-table-column prop="target_version" label="归属版本" width="150" show-overflow-tooltip><template #default="{row}">{{ row.target_version || '—' }}<el-tag v-if="row.release_record_id" size="small" type="success">已归档</el-tag><el-tag v-for="link in row.product_releases" :key="link.release_id" size="small" type="success">{{ link.product }} 已归档</el-tag></template></el-table-column>
         <el-table-column label="需求文档" width="110">
