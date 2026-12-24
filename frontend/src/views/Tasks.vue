@@ -136,6 +136,7 @@
         </el-table-column>
         <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="developer" label="开发负责人" width="100" />
+        <el-table-column prop="target_version" label="归属版本" width="150" show-overflow-tooltip><template #default="{row}">{{ row.target_version || '—' }}<el-tag v-if="row.release_record_id" size="small" type="success">已归档</el-tag><el-tag v-for="link in row.product_releases" :key="link.release_id" size="small" type="success">{{ link.product }} 已归档</el-tag></template></el-table-column>
         <el-table-column label="需求文档" width="110">
           <template #default="{ row }">
             <el-link v-if="row.requirement_url" :href="row.requirement_url" target="_blank" type="primary" :underline="false">链接</el-link>
@@ -149,7 +150,6 @@
             <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="priority" label="优先级" width="80"><template #default="{row}">{{ row.priority?.toUpperCase() }}</template></el-table-column>
         <el-table-column label="测试负责人" width="145" show-overflow-tooltip><template #default="{row}">{{ taskOwners(row) }}</template></el-table-column>
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
@@ -167,28 +167,7 @@
             </el-dropdown>
           </template>
         </el-table-column>
-        <el-table-column label="风险等级" width="135"><template #default="{row}"><el-tag v-if="row.risk_level" :type="RISK_META[row.risk_level]?.type" size="small">{{ RISK_META[row.risk_level]?.label }}</el-tag><span v-else class="cl-hint">未评估</span></template></el-table-column>
-        <el-table-column prop="target_version" label="归属版本" width="150" show-overflow-tooltip><template #default="{row}">{{ row.target_version || '—' }}<el-tag v-if="row.release_record_id" size="small" type="success">已归档</el-tag><el-tag v-for="link in row.product_releases" :key="link.release_id" size="small" type="success">{{ link.product }} 已归档</el-tag></template></el-table-column>
         <el-table-column prop="progress_note" label="当前卡点/进度" min-width="230" show-overflow-tooltip />
-        <el-table-column prop="expected_completion" label="预计完成" width="115" />
-        <el-table-column prop="next_action" label="下一步动作" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="action_owner" label="动作负责人" width="120" />
-        <el-table-column label="最晚反馈时间" width="155"><template #default="{row}">{{ fmtDetailTime(row.feedback_due_at) }}</template></el-table-column>
-        <el-table-column label="是否影响发版" width="120"><template #default="{row}"><el-tag v-if="row.affects_release != null" :type="row.affects_release ? 'danger' : 'info'" size="small">{{ row.affects_release ? '是' : '否' }}</el-tag><span v-else class="cl-hint">未评估</span></template></el-table-column>
-        <el-table-column prop="conclusion" label="结论/备注" min-width="220" show-overflow-tooltip />
-        <el-table-column label="验收进度" width="190">
-          <template #default="{ row }">
-            <div v-if="row._summary" class="cl-prog">
-              <el-progress
-                :percentage="row._summary.total ? Math.round(row._summary.passed / row._summary.total * 100) : 0"
-                :stroke-width="8" :show-text="false" color="var(--tech-signal)" style="width:70px"
-              />
-              <span class="cl-nums">{{ row._summary.passed }}/{{ row._summary.total }}</span>
-              <el-tag v-if="row._summary.failed" type="danger" size="small" effect="light">失败{{ row._summary.failed }}</el-tag>
-            </div>
-            <span v-else class="cl-dim">—</span>
-          </template>
-        </el-table-column>
         <el-table-column label="操作" fixed="right" :width="canManage ? 180 : 70">
           <template #default="{ row }">
             <el-button link type="info" @click="openDetail(row)">详情</el-button>

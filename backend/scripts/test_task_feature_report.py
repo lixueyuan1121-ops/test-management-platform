@@ -132,6 +132,32 @@ class FeatureReportTests(unittest.TestCase):
             self.assertEqual(self.client.put(self.path, headers=headers, json=invalid).status_code, 422)
         self.assertEqual(self.client.get(self.path, headers=headers).content, self.report['content'].encode())
 
+    def test_report_rejects_non_embedded_images_with_exact_sources(self):
+        headers = self.headers()
+        self.assertEqual(self.client.put(self.path, headers=headers, json=self.report).status_code, 200)
+        invalid = {
+            'name': '图片报告.html',
+            'content': (
+                '<html><body>'
+                '<img src="screenshots/入口.png">'
+                '<img src="/tmp/结果.png">'
+                '</body></html>'
+            ),
+        }
+        response = self.client.put(self.path, headers=headers, json=invalid)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('第 1 张图片', response.text)
+        self.assertIn('screenshots/入口.png', response.text)
+        self.assertIn('第 2 张图片', response.text)
+        self.assertIn('/tmp/结果.png', response.text)
+        self.assertEqual(self.client.get(self.path, headers=headers).content, self.report['content'].encode())
+
+        embedded = {
+            'name': '图片报告.html',
+            'content': '<html><body><img src="data:image/png;base64,iVBORw0KGgo="></body></html>',
+        }
+        self.assertEqual(self.client.put(self.path, headers=headers, json=embedded).status_code, 200)
+
 
 if __name__ == '__main__':
     unittest.main()

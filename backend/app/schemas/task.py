@@ -2,6 +2,7 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import PurePath
 from typing import Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -40,6 +41,42 @@ class _DocumentCheck(HTMLParser):
             self.found = True
 
 
+class _EmbeddedImageCheck(HTMLParser):
+    """Collect image sources so reports remain usable as standalone HTML files."""
+
+    def __init__(self):
+        super().__init__()
+        self.images: list[str | None] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != 'img':
+            return
+        attributes = {key.lower(): value for key, value in attrs}
+        self.images.append(attributes.get('src'))
+
+
+def _image_embedding_error(value: str) -> str | None:
+    """Return a human-readable reason when an image is not embedded in the HTML."""
+    if not value:
+        return '缺少 src 属性'
+    src = value.strip()
+    if not src:
+        return 'src 为空'
+    # A report is copied as one file.  Only base64 image data keeps that promise;
+    # local files, file:// URLs and remote URLs would break when it is moved.
+    lowered = src.lower()
+    if not lowered.startswith('data:image/'):
+        return f'src 不是内嵌图片：{src}'
+    header, separator, payload = src.partition(',')
+    if not separator or ';base64' not in header.lower() or not payload.strip():
+        return f'src 不是 base64 内嵌图片：{src}'
+    # Reject an encoded local/reference URL hidden in a data URI as well.  This
+    # also gives a useful message for malformed values without decoding the image.
+    if unquote(payload).lstrip().startswith(('file:', './', '../', '/', '\\')):
+        return f'src 包含本地路径：{src}'
+    return None
+
+
 class FeatureHtmlUpload(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     content: str = Field(min_length=1, max_length=MAX_FEATURE_HTML)
@@ -65,6 +102,19 @@ class FeatureHtmlUpload(BaseModel):
             raise ValueError('HTML 文件格式无效') from None
         if not parser.found:
             raise ValueError('文件缺少 HTML 文档正文')
+        image_parser = _EmbeddedImageCheck()
+        try:
+            image_parser.feed(value)
+            image_parser.close()
+        except (AssertionError, ValueError):
+            raise ValueError('HTML 文件格式无效') from None
+        image_errors = [
+            f'第 {index} 张图片：{reason}'
+            for index, src in enumerate(image_parser.images, 1)
+            if (reason := _image_embedding_error(src))
+        ]
+        if image_errors:
+            raise ValueError('图片必须以内嵌 data:image/...;base64 形式存在；' + '；'.join(image_errors))
         return value
 
 
