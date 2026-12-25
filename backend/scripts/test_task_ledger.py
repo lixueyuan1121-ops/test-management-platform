@@ -3,6 +3,7 @@
 """
 import base64
 import hashlib
+import json
 import unittest
 import tempfile
 from pathlib import Path
@@ -248,6 +249,78 @@ class LedgerTests(unittest.TestCase):
         with patch.object(edition, 'collect', side_effect=[{'highlights':['一句。两句。','无效。']}, {'highlights':good}]):
             self.assertEqual(edition._summarize_group(None, []), good)
 
+    def test_publish_repairs_only_missing_release_items_and_keeps_known_issues(self):
+        from app.services import ai_jobs
+        from app.models.task_digest import TaskDigestReleaseCopy
+        titles = [f'更新功能{i}' for i in range(1, 10)] + ['本机预览地址在对话结束后失效', '生成过程中无法打开画布']
+        keys = [self.task(title=title, target_version='3.56.0')['id'] for title in titles]
+        lines = ['## 3.56.0 版本更新说明', '状态：测试完成', '条目数：11', '### 更新内容']
+        for i, title in enumerate(titles, 1):
+            if i == 10:
+                lines.append('### 遗留问题 / 主要问题')
+            marker = '⚠ ' if i >= 10 else ''
+            lines.extend([f'{i}. {marker}**{title}**', '   标签：问题修复', f'   原始说明{i}。'])
+        draft = dict(project_id=1, task_ids=keys, report_date=self.today, title='产品 3.56.0 版本更新说明',
+                     content='\n'.join(lines))
+        path = '/api/task-ledger/digests/publish'
+        queue = self.client.post(path + '?defer_release=true', json=draft).json()['data']
+        requests = []
+
+        def generate(requirement, *, prompt_builder, **kwargs):
+            prompt = prompt_builder()
+            if '"highlights"' in prompt:
+                data = {'highlights': ['可查看功能更新。', '生成过程中仍无法打开画布。']}
+            else:
+                batch = json.loads(prompt.splitlines()[-1])
+                ids = [row['id'] for row in batch]
+                requests.append(ids)
+                # A mixed response can omit the issue section. A targeted retry can return it out of order.
+                if len(ids) > 2:
+                    ids = ids[:9]
+                data = {'items': [dict(id=i, text=f'逐项说明{i}。') for i in reversed(ids)]}
+            yield {'type': 'result', 'text': json.dumps(data), 'complete': True}
+
+        with patch('scripts.test_task_daily_report_skill.SummaryEngine.stream_generate', side_effect=generate):
+            ai_jobs.run_job(sessionmaker(bind=self.engine), queue['job_id'])
+        self.db.expire_all()
+        job = self.db.get(AiJob, queue['job_id'])
+        self.assertEqual(job.status, 'done', job.error)
+        self.assertEqual(requests, [list(range(1, 12)), [10, 11]])
+        result = self.client.post(path, params={'prepared_hash': queue['source_sha256']}, json=dict(draft, id=queue['id']))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['data']['content'], draft['content'])
+        html = self.db.query(TaskDigestPublication).one().html
+        body = self.db.query(TaskDigestReleaseCopy).one().body
+        self.assertIn('遗留问题 / 主要问题', html)
+        self.assertIn('⚠', html)
+        for i, title in enumerate(titles, 1):
+            self.assertIn(f'{title}\n   逐项说明{i}。', body)
+            self.assertEqual(html.count(f'逐项说明{i}。'), 1)
+
+    def test_release_copy_uses_one_id_per_item_and_accepts_decimal_string_ids(self):
+        from app.services import task_release_copy as copy
+        items = copy.release_items('## 1.0 版本更新说明\n07、**导出账单**\n12. 搜索任务')
+        items[0]['reference'] = {'id': 1059, 'title': '导出账单', 'steps': [{'actions': '选择月份'}]}
+        result = {'items': [{'id': '2', 'text': '可以搜索。'}, {'id': '1', 'text': '按月导出。'}]}
+        with patch.object(copy, 'collect', return_value=result) as model:
+            self.assertEqual(copy.rewrite(items, None), {1: '按月导出。', 2: '可以搜索。'})
+        self.assertEqual(model.call_count, 1)
+        payload = json.loads(model.call_args.args[1].splitlines()[-1])
+        self.assertNotIn('id', payload[0]['reference'])
+        self.assertNotIn('marker', payload[0])
+        self.assertEqual(payload[0]['reference']['steps'], [{'actions': '选择月份'}])
+        self.assertEqual(items[0]['reference']['id'], 1059)
+        self.assertEqual(items[0]['marker'], '07、')
+
+    def test_release_copy_retries_ambiguous_and_invalid_text_without_overwriting_valid_items(self):
+        from app.services import task_release_copy as copy
+        items = copy.release_items('## 1.0 版本更新说明\n1. 甲\n2. 乙\n3. 丙\n4. 丁')
+        bad = {'items': [dict(id=1, text='甲说明'), dict(id=2, text='乙一'), dict(id='2', text='乙二'),
+                         dict(id=3, text='https://example.test/'), dict(id=4, text='   ')]}
+        repair = {'items': [dict(id=4, text='丁说明'), dict(id=2, text='乙说明'), dict(id=3, text='丙说明')]}
+        with patch.object(copy, 'collect', side_effect=[bad, repair]):
+            self.assertEqual(copy.rewrite(items, None), {1: '甲说明', 2: '乙说明', 3: '丙说明', 4: '丁说明'})
+
     def test_copy_keeps_exact_numbering_titles_and_explanation_lines(self):
         from app.services.task_release_copy import release_items, format_release_copy
         items = release_items('## 3.47.0 版本更新说明\n07、**小纳支持查历史会话**\n12. 保留原标题')
@@ -263,6 +336,37 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(copy.rewrite(items, None), {1: '第一项说明', 2: '第二项说明'})
         with patch.object(copy, 'collect', return_value=repeated), self.assertRaises(ValueError):
             copy.rewrite(items, None)
+
+    def test_invalid_release_copy_stops_before_rendering_and_reports_the_reason(self):
+        from app.models.task_digest import TaskDigestReleaseEdition
+        from app.services import task_release_copy as copy
+        draft = dict(project_id=1, task_ids=[self.task()['id']], report_date=self.today, title='版本说明',
+                     content='## 1.0 版本更新说明\n07、**导出账单**\n   - 仅支持本月')
+        cases = [
+            ([], '遗漏'),
+            ([dict(id=True, text='错误编号')], '编号'),
+            ([dict(id=1, text='已导出'), dict(id=1059, text='其他任务')], '编号'),
+            ([dict(id=1, text='说明'), dict(id='1', text='重复说明')], '重复'),
+            ([dict(id=1, text='见 https://example.test/private')], '链接'),
+            ([dict(id=1, text='过' * 2501)], '过长'),
+            ([dict(id=1, text=' \n')], '为空'),
+        ]
+        for rows, reason in cases:
+            with self.subTest(reason=reason), patch.object(copy, 'collect', return_value={'items': rows}):
+                response = self.client.post('/api/task-ledger/digests/publish', json=draft)
+                self.assertEqual(response.status_code, 502)
+                self.assertIn(reason, response.json()['msg'])
+                self.assertNotIn('example.test', response.text)
+                self.assertEqual(self.db.query(TaskDigestReleaseEdition).count(), 0)
+                self.assertEqual(self.db.query(TaskDigestPublication).count(), 0)
+
+    def test_malformed_release_output_is_not_reported_as_missing_requirements(self):
+        from app.services import task_release_copy as copy
+        items = copy.release_items('## 1.0 版本更新说明\n1. 第一项')
+        with patch.object(copy, 'collect', side_effect=ValueError('private model response')), \
+                self.assertRaisesRegex(ValueError, '格式') as failure:
+            copy.rewrite(items, None)
+        self.assertNotIn('private', str(failure.exception))
 
     def test_unavailable_short_link_keeps_private_html_and_recovers_without_upload(self):
         from app.services import nami_deploy as nd

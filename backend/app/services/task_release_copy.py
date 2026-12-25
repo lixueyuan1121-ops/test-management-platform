@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models import RequirementAnalysis, Task, TaskDigest, TestCase
 from app.models.task_digest import TaskDigestPublication, TaskDigestReleaseCopy
-from app.services import ai_jobs, generators
+from app.services import ai_jobs, generation_trace as trace, generators
 from app.services.task_digest_summary import collect
 
 
@@ -126,20 +126,64 @@ def attach_references(items, refs):
 
 
 _PROMPT = """把下面日报的每条发版事项改写成可以直接发给普通用户的中文。日报标题、说明和子项决定本次发布范围。
-平台会逐字保留原编号和原标题。只生成标题下一行的解释，不输出标题或编号。一项含多个独立功能时，每个功能用一行简短说明。
+平台会逐字保留原编号和原标题。text 只写标题下的解释，不重复标题或编号。一项含多个独立功能时，每个功能用一行简短说明。
 每项写一至三句：先说用户现在能做什么，或之前遇到的具体问题有什么变化。有明确操作时写出入口、动作和可见结果。
 保留平台、限制、例外和每个独立子功能；已知问题仍是已知问题。没有操作依据时直接说变化，不猜按钮、路径或上线状态。
 reference 是该任务的参考材料，仅采用与本条吻合的需求和用户操作，不把计划、测试预期或其他功能写成此次完成的改动。
 一句能说清就用一句，直接从使用场景写起；避免先复述标题，再换句话说一遍。写“在账单页选好月份再导出，文件里就只有这个月的账单”，避免“支持筛选态”“已完成优化”。保留产品实际按钮名。不要带测试账号、内部链接、人员、工单或日志。
 例如原需求是‘权限变更后列表未刷新’，且操作记录确认移除成员后列表即时更新，可以写成‘移除成员后，成员列表会立即更新，无需手动刷新。’
-仅返回 JSON 对象 {"items":[{"id":数字,"text":"完整的用户说明"}]}。每个输入 ID 恰好出现一次。"""
+仅返回 JSON 对象 {"items":[{"id":数字,"text":"完整的用户说明"}]}。逐条照抄输入的 id，不重新编号。包括 ⚠ 遗留问题在内，每个 id 恰好出现一次，text 非空、最多 2500 字且不含网址。"""
+
+
+def _rewrite_input(item):
+    # The printed marker may restart per version. A reference's database ID is unrelated.
+    source = {k: v for k, v in item.items() if k != 'marker'}
+    if 'reference' in item:
+        source['reference'] = {k: v for k, v in item['reference'].items() if k != 'id'}
+    return source
+
+
+def _validated_texts(rows, ids):
+    """Keep only unambiguous explanations for this request. Never match by position."""
+    if not isinstance(rows, list):
+        return {}, ['返回格式错误']
+    expected = {str(key): key for key in ids}
+    candidates = defaultdict(list)
+    for row in rows:
+        if not isinstance(row, dict):
+            return {}, ['返回格式错误']
+        key = row.get('id')
+        # Accept "10" as 10, but not booleans, floats, padded IDs or foreign IDs.
+        if type(key) not in (int, str) or str(key) not in expected:
+            return {}, ['条目编号不匹配']
+        candidates[expected[str(key)]].append(row.get('text'))
+
+    texts, issues = {}, []
+    for key in ids:
+        values = candidates[key]
+        if not values:
+            issues.append('遗漏条目')
+        elif len(values) > 1:
+            issues.append('条目编号重复')
+        elif not isinstance(values[0], str) or not values[0].strip():
+            issues.append('说明为空或格式错误')
+        else:
+            value = '\n'.join(' '.join(line.split()) for line in values[0].splitlines() if line.strip())
+            if len(value) > 2500:
+                issues.append('说明过长')
+            elif re.search(r'https?://', value, re.I):
+                issues.append('说明含链接')
+            else:
+                texts[key] = value
+    return texts, issues
 
 
 def rewrite(items, engine):
     rewritten = {}
     # Limit both source size and item count per model call, without dropping items.
     batches, batch, size = [], [], 0
-    for item in items:
+    for original in items:
+        item = _rewrite_input(original)
         n = len(json.dumps(item, ensure_ascii=False))
         if batch and (len(batch) >= 16 or n + size > 24000):
             batches.append(batch)
@@ -148,30 +192,26 @@ def rewrite(items, engine):
         size += n
     if batch:
         batches.append(batch)
-    for batch in batches:
-        prompt = _PROMPT + '\n' + json.dumps(batch, ensure_ascii=False)
-        expected = {item['id'] for item in batch}
-        for attempt in range(2):
+    for pending in batches:
+        feedback = ''
+        for attempt in (1, 2):
+            ids = [item['id'] for item in pending]
+            prompt = f'{_PROMPT}\n{feedback}本次只返回以下 id：{ids}。\n' + json.dumps(pending, ensure_ascii=False)
             try:
-                result = collect(engine, prompt).get('items')
-                if not isinstance(result, list) or len(result) != len(batch):
-                    raise ValueError
-                texts = {}
-                for row in result:
-                    if not isinstance(row, dict) or type(row.get('id')) is not int or not isinstance(row.get('text'), str):
-                        raise ValueError
-                    value = '\n'.join(' '.join(line.split()) for line in row['text'].splitlines() if line.strip())
-                    if not value or len(value) > 2500 or re.search(r'https?://', value, re.I):
-                        raise ValueError
-                    texts[row['id']] = value
-                if set(texts) != expected:
-                    raise ValueError
-                rewritten.update(texts)
-                break
+                rows = collect(engine, prompt).get('items')
             except ValueError:
-                if attempt:
-                    raise ValueError('发布文案未完整覆盖原需求，请重试') from None
-                prompt += '\n上次结果不完整，请逐项核对 ID 和文案后重新返回。'
+                rows = None
+            texts, issues = _validated_texts(rows, ids)
+            rewritten.update(texts)
+            pending = [item for item in pending if item['id'] not in texts]
+            if not pending:
+                break
+            reason = '、'.join(dict.fromkeys(issues))
+            trace.emit('release_copy_validation_failed', attempt=attempt, unit_count=len(ids),
+                       missing_count=len(pending), error_code=reason)
+            feedback = f'上次{reason}，请修正后返回。'
+        if pending:
+            raise ValueError(f'AI 生成的发布文案有 {len(pending)} 项未通过校验（{reason}），请重试发布')
     return rewritten
 
 
