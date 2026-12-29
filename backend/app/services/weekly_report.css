@@ -1,4 +1,4 @@
-/* Weekly-only layout, layered on the daily and evaluation reports' shared stylesheet. */
+/* Weekly-only layout layered on the shared report stylesheet. */
 .weekly { overflow-wrap: anywhere }
 .weekly .report-header { padding-bottom: 20px }
 .weekly .eyebrow { font-variant-numeric: tabular-nums; letter-spacing: .09em }
@@ -19,7 +19,13 @@
 .weekly .release-list li { padding: 10px 0; border-bottom: 1px solid #edf0f3 }
 .weekly .release-list li:last-child { border-bottom: none }
 .weekly .release-list p { white-space: pre-line; font-size: 15px }
+.weekly .task-list li { padding: 9px 0; border-bottom: 1px solid #edf0f3; line-height: 1.7 }
+.weekly .task-list li:last-child { border-bottom: none }
+.weekly .issue-list li { padding: 10px 0; border-bottom: 1px solid #edf0f3; line-height: 1.7 }
+.weekly .issue-list li:last-child { border-bottom: none }
+.weekly .issue-list p { margin: 4px 0 0; white-space: pre-line; font-size: 14px }
 .weekly .meta, .weekly .release-meta { color: #646d79; font-size: 13px }
+.weekly .issue-meta { display: block; color: #646d79; font-size: 13px }
 .weekly .release-meta { display: inline-block; margin-left: 10px }
 .weekly .release-list li { display: grid; grid-template-columns: minmax(60px, 16%) minmax(0, 1fr); gap: 12px }
 .weekly .release-list time, .weekly .trend { color: #646d79; font-variant-numeric: tabular-nums; font-size: 14px }
@@ -36,7 +42,6 @@
 .workload-chart small { display: block; margin-top: 4px; color: #646d79; font-size: 12px; font-weight: 400 }
 .workload-chart .metric { --bar: #497ba4; }
 .workload-chart .ongoing { --bar: #b88034 }
-.workload-chart .eval_runs { --bar: #7969a1 }
 .workload-chart .metric-label { display: none }
 .workload-chart .reading { color: #34404c; font-size: 14px; font-weight: 600 }
 .workload-chart .bar-track { display: block; height: 8px; margin-top: 5px; background: #e9edf1; border-radius: 2px; overflow: hidden }

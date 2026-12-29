@@ -1,5 +1,5 @@
 """Compose a shareable management brief and its self-contained HTML edition."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import timedelta
 from html import escape
 from pathlib import Path
@@ -12,6 +12,7 @@ STATUS = {
     "online": "已上线", "closed": "已关闭",
 }
 PLATFORMS = (("app", "移动端"), ("pc", "PC 端"), ("other", "未分类项目"))
+ISSUE_SEVERITY = {"blocker": "阻塞", "major": "重要", "minor": "一般"}
 SHARED_STYLE = Path(__file__).resolve().parents[2] / "skill_adapters" / "feature_report.css"
 
 
@@ -46,10 +47,24 @@ def risk_order(work):
     return (not t.affects_release, t.status.value != "blocked", t.risk_level != "red", t.id)
 
 
+def issue_summary(issues):
+    total = len(issues)
+    new = sum(item.new for _, item in issues)
+    blockers = sum(getattr(item.issue.severity, "value", item.issue.severity) == "blocker" for _, item in issues)
+    parts = [f"当前有 {total} 项未关闭遗留问题"]
+    if new:
+        parts.append(f"本周新增 {new} 项")
+    if blockers:
+        parts.append(f"其中阻塞级 {blockers} 项")
+    return "，".join(parts) + "。"
+
+
 def brief_for(projects):
     releases = [(p, r) for p in projects for r in p.releases]
     tasks = [(p, w) for p in projects for w in p.tasks]
-    risks = [(p, w) for p, w in tasks if w.risk]
+    issues = [(p, issue) for p in projects for issue in p.issues]
+    weekly_tasks = [(p, w) for p, w in tasks if w.weekly]
+    risks = [(p, w) for p, w in weekly_tasks if w.risk]
     online = [(p, w) for p, w in tasks if w.went_online]
     lines = []
     delivered_project = None
@@ -69,42 +84,17 @@ def brief_for(projects):
     if risks:
         p, w = min(risks, key=lambda pair: risk_order(pair[1]))
         lines.append(("需关注", task_sentence(w, p.name if p.id != delivered_project else "")))
+    elif issues:
+        lines.append(("需关注", issue_summary(issues)))
     else:
         # Prefer a reported outcome or progress update over a bare task title.
-        candidates = [(p, w) for p, w in tasks if w.open] if lines else tasks
+        candidates = [(p, w) for p, w in weekly_tasks if w.open] if lines else weekly_tasks
         if candidates:
             p, w = min(candidates, key=lambda pair: (not pair[1].weekly,
                        not bool(pair[1].reports or pair[1].task.progress_note or pair[1].task.conclusion),
                        not pair[1].open, -pair[1].task.id))
             lines.append(("当前进展", task_sentence(w, p.name if p.id != delivered_project else "")))
-        elif not lines:
-            counts = Counter()
-            for project in projects:
-                counts.update(project.evaluation_states)
-            if counts:
-                lines.append(("测评进展", evaluation_summary(counts)))
-    return lines or [("本周记录", "本周暂无发版记录，平台也未记录任务或测评进展。")]
-
-
-def evaluation_summary(counts):
-    total = sum(counts.values())
-    lead = f"本周跟进 {total} 次对话测评"
-    if counts["done"] + counts["judged"] == total:
-        return lead + "，已全部完成执行。"
-    if counts["cancelled"] == total:
-        return lead + "，相关执行均已取消。"
-    if counts["pending"] == total:
-        return lead + "，目前等待执行。"
-    notes = []
-    if counts["done"] or counts["judged"]:
-        notes.append("已有执行完成")
-    if counts["pending"] or counts["running"] or counts["judging"]:
-        notes.append("仍有测评在推进")
-    if counts["cancelled"]:
-        notes.append("部分执行已取消")
-    if counts["failed"]:
-        notes.append("执行异常需复核")
-    return "，".join([lead, *notes]) + "。"
+    return lines or [("本周记录", "本周暂无发版记录，平台也未记录任务进展。")]
 
 
 def releases_section(project):
@@ -121,12 +111,10 @@ def releases_section(project):
     return '<section><h4>本周发版</h4><ul class="release-list">' + "".join(rows) + '</ul></section>'
 
 
-# Each quantitative column has its own scale and unit. Overlapping task counts
-# and test runs must never be added together to calculate a person's workload.
+# Each quantitative column has its own scale and unit.
 WORKLOAD_METRICS = (
     ("weekly_tasks", "本周跟进", "项"),
     ("ongoing", "当前待跟进", "项"),
-    ("eval_runs", "新下发测评", "次"),
 )
 
 
@@ -151,7 +139,7 @@ def members_section(project):
 
     content = ['<section><h4>项目成员与分工</h4>']
     if active:
-        metrics = tuple(metric for metric in WORKLOAD_METRICS if project.platform != "app" or metric[0] != "eval_runs")
+        metrics = WORKLOAD_METRICS
         peaks = {key: max(getattr(p, key) for p in active) for key, _, _ in metrics}
         headers = "".join(f'<th scope="col">{label}</th>' for _, label, _ in metrics)
         rows = []
@@ -169,19 +157,63 @@ def members_section(project):
     return "".join(content) + "</section>"
 
 
+def tasks_section(project):
+    tasks = [work for work in project.tasks if work.weekly]
+    if not tasks:
+        return ""
+    tasks.sort(key=lambda work: (not work.risk, not work.open, work.task.id))
+    rows = "".join(f'<li>{escape(task_sentence(work))}</li>' for work in tasks)
+    return f'<section><h4>本周任务进展</h4><ul class="task-list">{rows}</ul></section>'
+
+
+def issues_section(project):
+    if not project.issues:
+        return ""
+    severity_order = {"blocker": 0, "major": 1, "minor": 2}
+    issues = sorted(
+        project.issues,
+        key=lambda item: (not item.new,
+                          severity_order.get(getattr(item.issue.severity, "value", item.issue.severity), 9),
+                          item.issue.id),
+    )
+    rows = []
+    for item in issues:
+        issue = item.issue
+        severity = getattr(issue.severity, "value", issue.severity)
+        meta = [ISSUE_SEVERITY.get(severity, severity)]
+        if item.new:
+            meta.append("本周新增")
+        if item.owner_name:
+            meta.append(f"负责人 {item.owner_name}")
+        if issue.external_ref:
+            meta.append(str(issue.external_ref))
+        description = f'<p>{escape(short(issue.description))}</p>' if (issue.description or "").strip() else ""
+        rows.append(f'<li><strong>{escape(short(issue.title, 52))}</strong>'
+                    f'<span class="issue-meta">{" · ".join(escape(value) for value in meta)}</span>'
+                    f'{description}</li>')
+    return '<section><h4>遗留问题</h4><ul class="issue-list">' + "".join(rows) + '</ul></section>'
+
+
 def project_html(project, start, end):
     weekly = sum(w.weekly for w in project.tasks)
     ongoing = sum(w.open for w in project.tasks)
     risks = sum(w.risk for w in project.tasks)
-    facts = [f"发版 {len(project.releases)} 次", f"{weekly} 项任务有更新", f"{ongoing} 项待跟进"]
+    facts = []
+    if project.releases:
+        facts.append(f"发版 {len(project.releases)} 次")
+    if weekly:
+        facts.append(f"{weekly} 项任务有更新")
+    if ongoing:
+        facts.append(f"{ongoing} 项待跟进")
     if risks:
         facts.append(f"{risks} 项需关注")
+    if project.issues:
+        facts.append(f"{len(project.issues)} 项遗留问题")
     if project.archived:
         facts.append("项目已归档")
     status = "".join(f'<span class="status-pill">{fact}</span>' for fact in facts)
-    content = [releases_section(project)]
-    if project.evaluation_states:
-        content.append(f'<section><h4>对话测评</h4><p class="paragraph">{evaluation_summary(project.evaluation_states)}</p></section>')
+    status_bar = f'<div class="status-bar">{status}</div>' if status else ""
+    content = [releases_section(project), tasks_section(project), issues_section(project)]
     content.append(members_section(project))
     if project.assigned_by_day:
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
@@ -192,7 +224,7 @@ def project_html(project, start, end):
         content.append(f'<details><summary>每日新分配任务</summary><ul class="trend">{chart}</ul></details>')
     return (f'<article id="project-{project.id}" class="version-block"><header class="version-head">'
             f'<div class="version-heading"><h3>{escape(project.name)}</h3>'
-            f'<a class="back-overview" href="#overview">返回总览 ↑</a></div><div class="status-bar">{status}</div>'
+            f'<a class="back-overview" href="#overview">返回总览 ↑</a></div>{status_bar}'
             f'</header><div class="version-content">{"".join(content)}</div></article>')
 
 
@@ -200,7 +232,7 @@ def render_week(report):
     period = f"{report.start:%Y.%m.%d} — {report.end:%Y.%m.%d}"
     groups = defaultdict(list)
     for p in report.projects:
-        if p.tasks or p.evaluation_states or p.releases or p.people:
+        if p.tasks or p.releases or p.people or p.issues:
             groups[p.platform or "other"].append(p)
     leads, sections, summary_lines = [], [], []
     for key, label in PLATFORMS:
@@ -214,7 +246,7 @@ def render_week(report):
         articles = "".join(project_html(p, report.start, report.end) for p in projects)
         sections.append(f'<section class="attribution-region" id="platform-{key}" aria-labelledby="heading-{key}">'
                         f'<h2 class="region-title" id="heading-{key}">{label}</h2>{articles}</section>')
-    empty = "本周暂无发版记录，平台也未记录任务或测评进展。"
+    empty = "本周暂无发版记录，平台也未记录任务进展。"
     summary = "\n".join(summary_lines) or empty
     overview = "".join(leads) or f'<p class="paragraph">{empty}</p>'
     style = SHARED_STYLE.read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("weekly_report.css").read_text(encoding="utf-8")
@@ -224,6 +256,6 @@ def render_week(report):
 <title>{title} · {period}</title><style>{style}</style></head><body><main class="wrap weekly">
 <header class="report-header"><time class="eyebrow">{period} · 北京时间</time><h1>{title}</h1></header>
 <section id="overview" aria-labelledby="brief-title"><h2 id="brief-title">本周要点</h2>{overview}</section>
-{''.join(sections)}<footer>统计范围为本周一至报告日。多人协作的任务在项目内计一次，个人工作量按参与人分别计算。</footer>
+{''.join(sections)}<footer>统计范围为本周一至报告日。本周任务进展仅包含本周有记录的任务，当前待跟进包含此前未结束任务。多人协作的任务在项目内计一次，个人工作量按参与人分别计算。</footer>
 </main></body></html>"""
     return {"title": f"{title}（{period}）", "summary": summary, "html": html}

@@ -4,12 +4,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import case, func, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.enums import EvalRunStatus, ProjectStatus, TaskStatus, UserStatus
+from app.core.enums import IssueStatus, ProjectStatus, TaskStatus, UserStatus
 from app.db.clock import db_now
-from app.models import DailyReport, EvalRun, Project, ProjectMember, ReleaseRecord, Task, User
+from app.models import DailyReport, Project, ProjectMember, ReleaseRecord, RemainingIssue, Task, User
 from app.services.team_activity import SHANGHAI
 
 
@@ -19,7 +19,6 @@ class PersonWork:
     weekly_tasks: int = 0
     assigned: int = 0
     ongoing: int = 0
-    eval_runs: int = 0
     reports: int = 0
     focus_areas: list[str] = field(default_factory=list)
 
@@ -45,6 +44,13 @@ class TaskWork:
 
 
 @dataclass
+class IssueWork:
+    issue: RemainingIssue
+    owner_name: str = ""
+    new: bool = False
+
+
+@dataclass
 class ProjectWork:
     id: int
     name: str
@@ -53,8 +59,8 @@ class ProjectWork:
     people: dict[int, PersonWork] = field(default_factory=dict)
     assigned_by_day: Counter = field(default_factory=Counter)
     tasks: list[TaskWork] = field(default_factory=list)
-    evaluation_states: Counter = field(default_factory=Counter)
     releases: list[ReleaseRecord] = field(default_factory=list)
+    issues: list[IssueWork] = field(default_factory=list)
 
 
 @dataclass
@@ -88,17 +94,21 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
                 for p in db.query(Project).filter(Project.id.in_(project_ids)).order_by(Project.name, Project.id)}
     roster = (db.query(ProjectMember.project_id, User.id, User.name).join(User, User.id == ProjectMember.user_id)
               .filter(ProjectMember.project_id.in_(project_ids), User.status == UserStatus.active))
+    member_ids: dict[int, set[int]] = defaultdict(set)
     for pid, uid, name in roster:
+        member_ids[pid].add(uid)
         if not projects[pid].archived:
             projects[pid].people[uid] = PersonWork(name=name)
 
     reports = defaultdict(list)
     feedback = (db.query(DailyReport, User.name, User.status).join(User, User.id == DailyReport.user_id)
-                .filter(DailyReport.project_id.in_(project_ids), DailyReport.report_date.between(monday, today))
+                .join(Task, Task.id == DailyReport.task_id)
+                .filter(DailyReport.project_id.in_(project_ids), Task.project_id == DailyReport.project_id,
+                        DailyReport.report_date.between(monday, today))
                 .order_by(DailyReport.report_date, DailyReport.id))
     for row, name, status in feedback:
         reports[row.task_id].append(row)
-        if status == UserStatus.active:
+        if status == UserStatus.active and row.user_id in member_ids[row.project_id]:
             person = projects[row.project_id].people.setdefault(row.user_id, PersonWork(name=name))
             person.reports += 1
 
@@ -107,28 +117,58 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
                 ReleaseRecord.release_date.desc(), ReleaseRecord.id.desc()):
         projects[release.project_id].releases.append(release)
 
-    active_ids = [pid for pid, p in projects.items() if not p.archived]
+    issue_ids = {
+        iid for (iid,) in db.query(RemainingIssue.id)
+        .filter(RemainingIssue.project_id.in_(project_ids), RemainingIssue.status == IssueStatus.open)
+        .all()
+    }
+    task_issue_ids = {
+        iid for (iid,) in db.query(RemainingIssue.id).join(Task, Task.id == RemainingIssue.task_id)
+        .filter(Task.project_id.in_(project_ids), RemainingIssue.status == IssueStatus.open)
+        .all()
+    }
+    report_issue_ids = {
+        iid for (iid,) in db.query(RemainingIssue.id).join(DailyReport, DailyReport.id == RemainingIssue.report_id)
+        .filter(DailyReport.project_id.in_(project_ids), RemainingIssue.status == IssueStatus.open)
+        .all()
+    }
+    issue_ids.update(task_issue_ids | report_issue_ids)
+    issues = (db.query(RemainingIssue).filter(RemainingIssue.id.in_(issue_ids))
+              .order_by(RemainingIssue.created_at.desc(), RemainingIssue.id.desc()).all()) if issue_ids else []
+    owner_ids = {issue.owner for issue in issues if issue.owner}
+    owner_names = dict(db.query(User.id, User.name).filter(User.id.in_(owner_ids)).all()) if owner_ids else {}
+    issue_task_ids = {issue.task_id for issue in issues if issue.task_id}
+    issue_report_ids = {issue.report_id for issue in issues if issue.report_id}
+    task_project_ids = (dict(db.query(Task.id, Task.project_id).filter(Task.id.in_(issue_task_ids)).all())
+                        if issue_task_ids else {})
+    report_project_ids = (dict(db.query(DailyReport.id, DailyReport.project_id)
+                               .filter(DailyReport.id.in_(issue_report_ids)).all())
+                          if issue_report_ids else {})
+    for issue in issues:
+        project_id = issue.project_id if issue.project_id in projects else (
+            task_project_ids.get(issue.task_id) or report_project_ids.get(issue.report_id))
+        project = projects.get(project_id)
+        if project is None:
+            continue
+        created = issue.created_at
+        project.issues.append(IssueWork(
+            issue=issue,
+            owner_name=owner_names.get(issue.owner, ""),
+            new=isinstance(created, datetime) and db_start <= created <= db_end,
+        ))
 
-    # Group in SQL without loading run payloads, transcripts or attachments.
-    new_run = EvalRun.created_at.between(db_start, db_end)
-    active_states = (EvalRunStatus.pending, EvalRunStatus.running, EvalRunStatus.judging)
-    evaluations = (db.query(EvalRun.project_id, EvalRun.enqueued_by, EvalRun.status,
-                            func.count().label("total"), func.sum(case((new_run, 1), else_=0)).label("dispatched"))
-                   .filter(EvalRun.project_id.in_(project_ids), EvalRun.created_at <= db_end,
-                           or_(new_run, EvalRun.project_id.in_(active_ids) & EvalRun.status.in_(active_states),
-                               func.coalesce(EvalRun.finished_at, EvalRun.updated_at).between(db_start, db_end)))
-                   .group_by(EvalRun.project_id, EvalRun.enqueued_by, EvalRun.status))
-    evaluations = evaluations.all()
+    active_ids = [pid for pid, p in projects.items() if not p.archived]
 
     terminal = (TaskStatus.online, TaskStatus.closed)
     # Use a subquery instead of a bound parameter per report for large teams.
-    reported_ids = db.query(DailyReport.task_id).filter(DailyReport.project_id.in_(project_ids),
-                                                       DailyReport.report_date.between(monday, today))
+    reported_ids = (db.query(DailyReport.task_id).join(Task, Task.id == DailyReport.task_id)
+                    .filter(DailyReport.project_id.in_(project_ids), Task.project_id == DailyReport.project_id,
+                            DailyReport.report_date.between(monday, today)))
     tasks = db.query(Task).filter(Task.project_id.in_(project_ids), Task.assigned_date <= today, or_(
         Task.project_id.in_(active_ids) & Task.status.notin_(terminal), Task.assigned_date >= monday, Task.updated_at.between(db_start, db_end),
         Task.online_at.between(start, end), Task.closed_at.between(start, end), Task.id.in_(reported_ids),
     )).order_by(Task.project_id, Task.id).all()
-    ids = {row.enqueued_by for row in evaluations}
+    ids = set()
     action_labels = set()
     for task in tasks:
         ids.update(task.assigned_to_ids)
@@ -150,7 +190,8 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
         events = [t for t in (task.online_at, task.closed_at) if isinstance(t, datetime)]
         weekly = bool(assigned or reports[task.id] or any(start <= t <= end for t in events)
                       or (isinstance(task.updated_at, datetime) and db_start <= task.updated_at <= db_end))
-        owner_ids = [uid for uid in task.assigned_to_ids if uid in names]
+        owner_ids = [uid for uid in task.assigned_to_ids
+                     if uid in names and uid in member_ids[task.project_id]]
         action_owner = "、".join(label for label in _action_labels(task.action_owner)
                                 if label.lstrip("@") not in disabled_labels)
         went_online = isinstance(task.online_at, datetime) and start <= task.online_at <= end
@@ -161,20 +202,13 @@ def collect_week(db: Session, project_ids: list[int], now: datetime, database_no
             project.assigned_by_day[task.assigned_date] += 1
         for uid in owner_ids:
             person = project.people.setdefault(uid, PersonWork(name=names[uid]))
-            area = (task.module or "").strip() or task.title
-            if area not in person.focus_areas and len(person.focus_areas) < 2:
-                person.focus_areas.append(area)
+            if weekly:
+                area = (task.module or "").strip() or task.title
+                if area not in person.focus_areas and len(person.focus_areas) < 2:
+                    person.focus_areas.append(area)
             person.weekly_tasks += int(weekly)
             person.assigned += int(assigned)
             person.ongoing += int(work.open)
-    for pid, uid, state, total, new in evaluations:
-        project = projects[pid]
-        project.evaluation_states[state.value] += total
-        if uid in names:
-            person = projects[pid].people.setdefault(uid, PersonWork(name=names[uid]))
-            person.eval_runs += int(new)
-            if "对话测评" not in person.focus_areas:
-                person.focus_areas.append("对话测评")
     return WeeklyReport(monday, today, list(projects.values()))
 
 

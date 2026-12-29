@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import stats
 from app.core.deps import get_current_user
 from app.db.session import Base, get_db
-from app.models import DailyReport, EvalRun, EvalTask, Project, ProjectMember, ReleaseRecord, Task, TaskAssignee, User
+from app.models import DailyReport, EvalRun, Project, ProjectMember, ReleaseRecord, RemainingIssue, Task, TaskAssignee, User
 from app.services.weekly_report import collect_week
 from app.services.weekly_report_html import render_week
 from app.services.weekly_report_share import share_week
@@ -75,30 +75,111 @@ class WeeklyTests(TestCase):
         self.assertEqual((people["李"].reports, people["周"].weekly_tasks), (0, 0))
         self.assertEqual(sum(desktop.assigned_by_day.values()), 1)
         result = render_week(report)
-        for phrase in ["移动端｜", "发布了 2.4", "PC 端｜", "发版阻塞", "修复签名后回归"]:
+        for phrase in ["移动端｜", "发布了 2.4", "PC 端｜", "跨周上线", "头像预览"]:
             self.assertIn(phrase, result["summary"])
+        for phrase in ["发版阻塞", "修复签名后回归"]:
+            self.assertNotIn(phrase, result["summary"])
         for phrase in ["2 项任务有更新", "本周上线", "&lt;script&gt;"]:
             self.assertIn(phrase, result["html"])
-        for phrase in ["工时", "2.5 小时", "业务模块进展", "项任务记录", "小头像已验证", "<script>", "上周结束", "明日安排", "预定版本", "过期版本"]:
+        self.assertIn("本周任务进展", result["html"])
+        self.assertIn("头像预览", result["html"])
+        for phrase in ["工时", "2.5 小时", "业务模块进展", "项任务记录", "<script>", "发版阻塞", "修复签名后回归", "上周结束", "明日安排", "预定版本", "过期版本"]:
             self.assertNotIn(phrase, result["html"])
+        self.assertIn("小头像已验证", result["html"])
 
-    def test_monday_midnight_db_timezone_and_evaluations(self):
-        self.db.add(EvalTask(id=1, name="多轮对话", project_id=1, created_by=2))
-        local_start = START + timedelta(hours=8)
-        for delta, state in [(-1, "judged"), (0, "judged"), (-2, "running"), (10, "failed")]:
-            stamp = local_start + timedelta(seconds=delta)
-            self.db.add(EvalRun(project_id=1, enqueued_by=2, eval_task_id=1, status=state,
-                                created_at=stamp, updated_at=stamp))
+    def test_historical_open_tasks_are_not_weekly_progress_and_weekly_tasks_are_listed(self):
+        old = START - timedelta(days=4)
+        self.task("历史积压", old.date(), "testing", old, module="旧模块")
+        self.task("本周回归", MONDAY, "testing", START, module="登录", progress_note="本周完成登录验证")
+        self.task("本周修复", MONDAY, "closed", START, module="支付", conclusion="本周完成修复验证")
+        self.db.commit()
+        report = self.collect()
+        desktop = next(p for p in report.projects if p.id == 1)
+        result = render_week(report)
+        self.assertEqual(sum(work.weekly for work in desktop.tasks), 2)
+        self.assertIn("2 项任务有更新", result["html"])
+        self.assertIn("2 项待跟进", result["html"])
+        self.assertIn("本周任务进展", result["html"])
+        self.assertIn("本周回归", result["html"])
+        self.assertIn("本周修复", result["html"])
+        self.assertIn("当前待跟进包含此前未结束任务", result["html"])
+        self.assertNotIn("历史积压", result["summary"])
+        self.assertNotIn("历史积压", result["html"])
+
+    def test_task_update_at_database_midnight_boundary(self):
+        database_midnight = START + timedelta(hours=8)
+        before = self.task("边界前更新", MONDAY - timedelta(days=7), "testing",
+                           database_midnight - timedelta(seconds=1))
+        at = self.task("边界时更新", MONDAY - timedelta(days=7), "testing", database_midnight)
         self.db.commit()
         report = self.collect(START.replace(tzinfo=timezone.utc), offset=8)
-        self.assertEqual((report.start, report.end), (MONDAY, MONDAY))
-        project = next(p for p in report.projects if p.name == "桌面端")
-        self.assertEqual(project.people[2].eval_runs, 1)
-        self.assertEqual(project.evaluation_states, {"running": 1, "judged": 1})
+        tasks = {work.task.title: work for project in report.projects for work in project.tasks}
+        self.assertFalse(tasks[before.title].weekly)
+        self.assertTrue(tasks[at.title].weekly)
+
+    def test_task_and_report_people_must_belong_to_the_project(self):
+        outsider = User(id=4, username="outsider", name="跨项目成员", password_hash="x")
+        self.db.add_all([outsider, ProjectMember(project_id=2, user_id=4, role="member")])
+        task = Task(project_id=1, title="跨项目指派", assigned_date=MONDAY, assigned_by=1,
+                    assigned_to=4, status="testing", updated_at=START)
+        self.db.add(task)
+        self.db.flush()
+        self.db.add(DailyReport(project_id=1, task_id=task.id, user_id=4, report_date=MONDAY,
+                                summary="跨项目日报"))
+        self.db.commit()
+        report = self.collect()
+        desktop = next(project for project in report.projects if project.id == 1)
+        self.assertNotIn(4, desktop.people)
+        self.assertEqual(desktop.people[1].reports, 0)
+        page = render_week(report)["html"]
+        pc = page.split('<section class="attribution-region" id="platform-pc"', 1)[1]
+        self.assertNotIn("跨项目成员", pc)
+        self.assertIn("跨项目日报", pc)
+
+    def test_open_remaining_issues_are_grouped_and_empty_issue_sections_are_hidden(self):
+        task = self.task("问题关联任务", MONDAY, "testing", START)
+        self.db.flush()
+        report = DailyReport(project_id=1, task_id=task.id, user_id=1, report_date=MONDAY,
+                             summary="已记录问题")
+        self.db.add(report)
+        self.db.flush()
+        self.db.add_all([
+            RemainingIssue(project_id=1, report_id=report.id, task_id=task.id,
+                           title="登录阻塞", severity="blocker", status="open", owner=1,
+                           created_at=START),
+            RemainingIssue(project_id=1, task_id=task.id,
+                           title="样式问题", description="按钮间距需要调整", severity="minor",
+                           status="open", created_at=START + timedelta(days=1)),
+            RemainingIssue(project_id=1, task_id=task.id,
+                           title="已解决问题", severity="major", status="resolved", created_at=START),
+            RemainingIssue(project_id=3, report_id=report.id,
+                           title="日报关联问题", severity="major", status="open", created_at=START),
+            RemainingIssue(project_id=3, title="不可见问题", severity="blocker", status="open", created_at=START),
+        ])
+        self.db.commit()
+        result = render_week(self.collect())
+        self.assertIn("当前有 3 项未关闭遗留问题", result["summary"])
+        self.assertIn("遗留问题", result["html"])
+        self.assertIn("登录阻塞", result["html"])
+        self.assertIn("样式问题", result["html"])
+        self.assertIn("日报关联问题", result["html"])
+        self.assertIn("本周新增", result["html"])
+        self.assertIn("负责人 李", result["html"])
+        self.assertNotIn("已解决问题", result["html"])
+        self.assertNotIn("不可见问题", result["html"])
+        self.assertNotIn("<p></p>", result["html"])
+        mobile = result["html"].split('<article id="project-2"', 1)[1].split("</article>", 1)[0]
+        self.assertNotIn("遗留问题", mobile)
+        self.assertNotIn('<div class="status-bar"></div>', mobile)
+
+    def test_eval_runs_are_not_part_of_weekly_report(self):
+        self.db.add(EvalRun(project_id=3, enqueued_by=2, status="running",
+                            created_at=NOW.replace(tzinfo=None), updated_at=NOW.replace(tzinfo=None)))
+        self.db.commit()
+        report = collect_week(self.db, [3], NOW, NOW.replace(tzinfo=None) + timedelta(hours=8))
         result = render_week(report)
-        for text in (result["html"], result["summary"]):
-            self.assertIn("本周跟进 2 次对话测评，已有执行完成，仍有测评在推进。", text)
-            self.assertNotIn("多轮对话", text)
+        self.assertEqual(result["summary"], "本周暂无发版记录，平台也未记录任务进展。")
+        self.assertNotIn("测评", result["html"])
 
     def request(self, user):
         app = FastAPI()
@@ -170,11 +251,11 @@ class WeeklyTests(TestCase):
         page = render_week(result)["html"]
         mobile, pc = page.split('<section class="attribution-region" id="platform-pc"')
         mobile = mobile.split('<section class="attribution-region" id="platform-app"')[1]
-        for section, columns in [(mobile, 2), (pc, 3)]:
+        for section, columns in [(mobile, 2), (pc, 2)]:
             table = section.split("<table aria-label=", 1)[1].split("</table>", 1)[0]
             self.assertEqual(table.count('<th scope="col">'), columns + 1)
             self.assertEqual(table.count('<td class="metric '), columns)
-            self.assertEqual("新下发测评" in table, columns == 3)
+            self.assertNotIn("新下发测评", table)
             self.assertIn(f"--workload-columns:{columns}", section)
         self.assertIn("附件", mobile)
         self.assertNotIn("2.5 小时", mobile)
@@ -193,13 +274,11 @@ class WeeklyTests(TestCase):
         shared.assignees = [TaskAssignee(user_id=2)]
         self.db.add(DailyReport(project_id=1, task_id=shared.id, user_id=2, report_date=MONDAY,
                                 workload_hours=7, summary="登录页可以打开"))
-        self.db.add(EvalRun(project_id=1, enqueued_by=2, status="done", created_at=START, updated_at=START))
         self.db.commit()
         report = self.collect()
         desktop = next(p for p in report.projects if p.id == 1)
         self.assertNotIn(2, desktop.people)
         self.assertEqual(desktop.people[1].reports, 0)
-        self.assertEqual(desktop.evaluation_states, {"done": 1})
         self.assertEqual(desktop.people[1].weekly_tasks, 1)
         result = render_week(report)
         for value in (result["html"], result["summary"]):
@@ -208,7 +287,7 @@ class WeeklyTests(TestCase):
         self.assertIn("登录页可以打开", result["html"])
         self.assertNotIn("7 小时", result["html"])
 
-    def test_chart_scales_three_metrics_without_hours(self):
+    def test_chart_scales_two_metrics_without_hours(self):
         a = self.task("共享任务", MONDAY, "testing", START, module="账号")
         a.assignees = [TaskAssignee(user_id=2)]
         b = self.task("另一项任务", MONDAY, "testing", START)
@@ -221,27 +300,11 @@ class WeeklyTests(TestCase):
             row = table.split(f'<th scope="row">{member}<small>')[1].split("</tr>")[0]
             task_cell = row.split('<td class="metric weekly_tasks">')[1].split("</td>")[0]
             self.assertIn(f'width:{fill}', task_cell)
-            self.assertEqual(row.count('<td class="metric '), 3)
+            self.assertEqual(row.count('<td class="metric '), 2)
         self.assertNotIn("未填报", table)
         self.assertNotIn("小时", table)
         self.assertNotIn("工时", page)
         self.assertNotIn("周<small>", table)
-
-    def test_evaluation_brief_combines_cases_and_handles_exceptions(self):
-        for i, title in enumerate(["用例甲", "用例乙"], 1):
-            self.db.add(EvalTask(id=i, name=title, project_id=1, created_by=1))
-        for tid, state in [(1, "done"), (1, "judged"), (2, "failed"), (2, "cancelled")]:
-            self.db.add(EvalRun(project_id=1, eval_task_id=tid, enqueued_by=1, status=state,
-                                created_at=START, updated_at=START))
-        self.db.commit()
-        output = render_week(self.collect())
-        section = output["html"].split("<h4>对话测评</h4>")[1].split("</section>")[0]
-        self.assertEqual(section.count("<p"), 1)
-        for text in (output["html"], output["summary"]):
-            self.assertIn("本周跟进 4 次对话测评", text)
-            self.assertIn("执行异常需复核", text)
-            self.assertNotIn("用例甲", text)
-            self.assertNotIn("用例乙", text)
 
     def test_unclassified_projects_have_their_own_section(self):
         self.db.get(Project, 2).name = "移动端与桌面端联调"
@@ -253,5 +316,7 @@ class WeeklyTests(TestCase):
 
     def test_empty_week(self):
         result = render_week(self.collect())
-        self.assertIn("本周暂无发版记录", result["summary"])
+        for line in result["summary"].splitlines():
+            self.assertIn("本周暂无发版记录，平台也未记录任务进展。", line)
+        self.assertNotIn("测评", result["summary"])
         self.assertIn("本周暂无个人工作记录", result["html"])
