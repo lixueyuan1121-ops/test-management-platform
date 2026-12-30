@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from app.services import task_digest_skill as service
-from scripts.install_task_daily_report_skill import install
+from scripts.install_task_daily_report_skill import install, sync_existing
 
 
 def install_test_skill(root):
@@ -168,6 +168,23 @@ class DailyReportSkillTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(original).hexdigest(),self.manifest['upstream_script_sha256'])
         with self.assertRaises(ValueError):
             install(self.archive,Path(self.temp.name)/'wrong',expected_sha256='wrong')
+
+    def test_sync_existing_refreshes_adapter_and_keeps_private_files(self):
+        import hashlib
+        skill_doc = (self.skill/'SKILL.md').read_bytes()
+        template = (self.skill/'references/template.html').read_bytes()
+        (self.skill/'scripts/fetch_daily_report.py').write_text('stale adapter', encoding='utf-8')
+
+        synced = sync_existing(self.skill)
+
+        self.assertEqual(synced['archive_sha256'], self.manifest['archive_sha256'])
+        self.assertEqual(synced['platform_adapter_version'], 14)
+        self.assertEqual((self.skill/'SKILL.md').read_bytes(), skill_doc)
+        self.assertEqual((self.skill/'references/template.html').read_bytes(), template)
+        self.assertEqual(
+            synced['script_sha256'],
+            hashlib.sha256((self.skill/'scripts/fetch_daily_report.py').read_bytes()).hexdigest(),
+        )
 
     def test_html_uses_reference_style_and_preserves_features_edits_and_safe_text(self):
         tasks = [dict(id=i, title='任务-' + status, status=status, owners=['平台甲'])

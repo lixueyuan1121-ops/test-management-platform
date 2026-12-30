@@ -1,8 +1,8 @@
 # 任务日报 skill 接入
 
-用户安装包独立上传到服务器，不进入 Git。默认安装目录为 backend/.skills/tuitui-daily-report；可通过 TASK_DAILY_REPORT_SKILL_DIR 指定其他完整目录。
+用户安装包独立上传到服务器，不进入 Git。默认安装目录为 backend/.skills/tuitui-daily-report，可通过 TASK_DAILY_REPORT_SKILL_DIR 指定其他完整目录。日常发布会自动把仓库中的平台适配器和样式同步到已有目录，保留私有安装包里的 SKILL.md、原始脚本和模板。
 
-安装（在仓库根目录执行，升级时追加 --upgrade）：
+新服务器首次安装（在仓库根目录执行，升级时追加 --upgrade）：
 
 ```sh
 backend/.venv/bin/python backend/scripts/install_task_daily_report_skill.py /path/to/tuitui-daily-report-skill-latest.zip --sha256 <安装包校验值>
@@ -22,6 +22,6 @@ backend/.venv/bin/python backend/scripts/install_task_daily_report_skill.py /pat
 
 发布自动保存正文，同一快照的成功 Nami 链接直接复用；编辑后发布产生新链接，旧链接仍展示原快照。已有日报及已删除任务的历史快照继续兼容。skill 子进程只接收 JSON，不继承数据库或机器人凭据。
 
-代码发布仍执行原来的 bash scripts/update.sh；该脚本没有修改。发布后执行上述私有安装命令并追加 --upgrade。
+日常发布执行 `bash scripts/update.sh` 或 `bash scripts/deploy.sh` 即可。脚本会在发现已有日报 skill 时自动同步适配器和样式，不需要再次手动安装或追加 `--upgrade`。全新服务器仍需先按上面的命令放入一次私有安装包。
 
 验证：在 backend 目录执行 .venv/bin/python -m unittest scripts.test_task_daily_report_skill scripts.test_task_ledger scripts.test_report_publishing。设置 TASK_DAILY_REPORT_SKILL_ARCHIVE=/path/to/package.zip 可使用真实安装包验证；无该变量时使用最小接口夹具，CI 不依赖私有包。测试替代 AI 和在线发布调用，实际模型与部署结果另在平台页面验证。

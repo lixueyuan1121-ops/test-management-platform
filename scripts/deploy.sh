@@ -73,6 +73,11 @@ else
   echo "==> 已存在 backend/.env，保持不变（不覆盖你的生产配置）"
 fi
 
+# ---- 3.5 同步已安装日报 skill 的仓库适配器 ----
+# 原始 skill 仍保存在服务器私有目录，适配器和样式随代码发布自动更新。
+echo "==> 同步任务日报 skill 适配器"
+"$VENV/bin/python" "$BACKEND/scripts/install_task_daily_report_skill.py" --sync
+
 # ---- 4. 前台冒烟 ----
 cat <<EOF
 
