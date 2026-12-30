@@ -118,12 +118,20 @@ def group_attachment_articles(root, merger, label):
     if len(entries) == 1:
         # A hand-authored report can use one outer article with nested feature
         # articles.  They are still part of the same uploaded task report.
-        keep_article_format(entries[0][1])
-        nested_articles = list(entries[0][1].walk("article"))
+        parent, original = entries[0]
+        keep_article_format(original)
+        nested_articles = list(original.walk("article"))
         for nested in nested_articles:
             keep_article_format(nested)
         if nested_articles:
-            entries[0][1].children.insert(0, merger.Element("h2", children=[label]))
+            original.children.insert(0, merger.Element("h2", children=[label]))
+        # Keep a synthetic article boundary around a single uploaded report.
+        # Without it, the pinned merger falls back to the whole <main> and its
+        # header paragraphs fail the正文保留检查 after sanitization.
+        wrapper = merger.Element("article", children=[original])
+        insert_at = parent.children.index(original)
+        parent.children.remove(original)
+        parent.children.insert(insert_at, wrapper)
         return
     if not entries:
         return

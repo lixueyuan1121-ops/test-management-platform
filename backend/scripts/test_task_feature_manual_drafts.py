@@ -59,6 +59,19 @@ class DraftManualTests(unittest.TestCase):
         self.assertIn('.feature-section .report-article{background:#fff', html)
         self.assertIn('class="steps"><section', html)
 
+    def test_single_article_report_is_wrapped_before_merger_validation(self):
+        report = source("智能体调用.html", "智能体调用", """
+            <main><header><p>发布说明页头</p></header>
+            <article><h2>智能体发现与调用</h2><p class="summary">正文摘要</p>
+            <div class="steps"><section><h4>1. 调用智能体</h4><p>步骤内容</p></section></div>
+            </article></main>
+        """)
+        html = merge_manual([report])
+        self.assertEqual(html.count('class="feature-section"'), 1)
+        self.assertEqual(html.count('class="report-article"'), 1)
+        self.assertNotIn("发布说明页头", html)
+        self.assertIn("步骤内容", html)
+
     def test_only_drafts_request_final_attachments(self):
         report = source("搜索.html", "搜索", '<p class="draft-banner">草稿 · 部分内容未验证</p>')
         with self.assertRaisesRegex(ManualError, "全部.*草稿.*定稿"):
