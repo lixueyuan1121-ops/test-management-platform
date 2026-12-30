@@ -30,6 +30,22 @@ class DraftManualTests(unittest.TestCase):
         self.assertIn("待确认", html)
         self.assertNotIn("尚未验收的案例", html)
 
+    def test_multiple_articles_in_one_attachment_stay_one_task_section(self):
+        def report(name, titles):
+            body = "".join(f"<article><h2>{title}</h2><p>{title}内容</p></article>" for title in titles)
+            html = f"<html><head><title>{name}</title></head><body><main>{body}</main></body></html>"
+            return name, html.encode()
+
+        html = merge_manual([
+            report("需求A-市场报告.html", ["A 功能一", "A 功能二"]),
+            report("需求B-市场报告.html", ["B 功能一", "B 功能二", "B 功能三"]),
+        ])
+        self.assertEqual(html.count('class="feature-section"'), 2)
+        self.assertIn("01 · 需求A-市场报告", html)
+        self.assertIn("02 · 需求B-市场报告", html)
+        for title in ("A 功能一", "A 功能二", "B 功能一", "B 功能二", "B 功能三"):
+            self.assertIn(title + "内容", html)
+
     def test_only_drafts_request_final_attachments(self):
         report = source("搜索.html", "搜索", '<p class="draft-banner">草稿 · 部分内容未验证</p>')
         with self.assertRaisesRegex(ManualError, "全部.*草稿.*定稿"):
