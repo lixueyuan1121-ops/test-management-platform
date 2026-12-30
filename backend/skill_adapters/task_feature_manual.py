@@ -29,6 +29,11 @@ REPORT_ARTICLE_CSS = """
 .feature-section .report-article .entry-path{font-size:15px;color:#667085;margin:6px 0 10px}
 .feature-section .report-article .entry-cond{color:#667085}
 @media(max-width:700px){.feature-section .report-article{padding:24px 18px}.feature-section .report-article h2{font-size:24px}}
+.manual-nav .nav-articles{margin-top:6px}
+.manual-nav .nav-article{border-top:1px solid #edf0f5;padding:10px 0 2px}
+.manual-nav .nav-article-title{font-weight:700;color:#242a3a}
+.manual-nav .nav-sections{margin-left:10px}
+.manual-nav .nav-section-title{font-weight:600;color:#596278}
 """
 
 
@@ -190,6 +195,116 @@ def prepare_source(path, merger):
     return True
 
 
+def _parent_map(root, merger):
+    parents = {}
+
+    def visit(parent):
+        for child in parent.children:
+            if isinstance(child, merger.Element):
+                parents[id(child)] = parent
+                visit(child)
+
+    visit(root)
+    return parents
+
+
+def _class_has(node, name):
+    return name in (node.attrs.get("class") or "").split()
+
+
+def _nav_link(merger, class_name, target, label):
+    return merger.Element("a", [("class", class_name), ("href", "#" + target)], [label])
+
+
+def rebuild_navigation(html, merger):
+    """Rebuild the manual TOC from the rendered heading order.
+
+    The pinned merger exposes step and case anchors, but its original TOC
+    flattens all steps and appends all case headings after them. The source
+    reports have a meaningful h2 → h3 → h4 hierarchy, so derive the TOC from
+    the final DOM after those anchors exist.
+    """
+    parser = merger.Parser()
+    parser.feed(html)
+    nav = next(parser.root.walk("nav"), None)
+    main = next(parser.root.walk("main"), None)
+    if nav is None or main is None:
+        return html
+    parents = _parent_map(parser.root, merger)
+    features = [node for node in main.children
+                if isinstance(node, merger.Element) and node.tag == "section"
+                and _class_has(node, "feature-section") and node.attrs.get("id")]
+    if not features:
+        return html
+
+    nav.children = [_nav_link(merger, "nav-home", "manual-top", "手册首页")]
+    for feature in features:
+        fid = feature.attrs["id"]
+        title = next((n for n in feature.walk("h2") if n.attrs.get("id") == fid + "-title"), None)
+        if title is None:
+            continue
+        feature_group = merger.Element("div", [("class", "nav-group")])
+        feature_group.children.append(_nav_link(merger, "nav-feature", fid, title.text().strip()))
+        articles = [node for node in feature.children
+                    if isinstance(node, merger.Element) and _class_has(node, "report-article")]
+        article_wrap = merger.Element("div", [("class", "nav-articles")])
+        for article_index, article in enumerate(articles, 1):
+            article_headings = [node for node in article.walk()
+                                if node.tag in {"h2", "h3", "h4"}]
+            article_title = next((node for node in article_headings if node.tag == "h2" and node is not title), None)
+            if article_title is not None and not article_title.attrs.get("id"):
+                article_title.attrs["id"] = f"{fid}-article-{article_index}-title"
+            article_node = merger.Element("div", [("class", "nav-article")])
+            if article_title is not None:
+                article_node.children.append(_nav_link(
+                    merger, "nav-article-title", article_title.attrs["id"], article_title.text().strip()))
+            sections_node = merger.Element("div", [("class", "nav-sections")])
+            current_items = None
+            section_index = 0
+            item_index = 0
+            for heading in article_headings:
+                if heading is article_title or heading is title:
+                    continue
+                if heading.tag == "h3":
+                    section_index += 1
+                    if not heading.attrs.get("id"):
+                        heading.attrs["id"] = f"{fid}-article-{article_index}-section-{section_index}"
+                    section_node = merger.Element("div", [("class", "nav-section")])
+                    section_node.children.append(_nav_link(
+                        merger, "nav-section-title", heading.attrs["id"], heading.text().strip()))
+                    current_items = merger.Element("div", [("class", "nav-steps")])
+                    section_node.children.append(current_items)
+                    sections_node.children.append(section_node)
+                    continue
+                if heading.tag != "h4":
+                    continue
+                item_index += 1
+                target = None
+                parent = parents.get(id(heading))
+                while parent is not None and parent is not article:
+                    if (parent.tag == "section" and
+                            parent.attrs.get("id", "").startswith(fid + "-step-")):
+                        target = parent.attrs["id"]
+                        break
+                    parent = parents.get(id(parent))
+                if target is None:
+                    if not heading.attrs.get("id"):
+                        heading.attrs["id"] = f"{fid}-article-{article_index}-item-{item_index}"
+                    target = heading.attrs["id"]
+                if current_items is None:
+                    current_items = merger.Element("div", [("class", "nav-steps")])
+                    sections_node.children.append(current_items)
+                current_items.children.append(_nav_link(
+                    merger, "nav-step", target, heading.text().strip()))
+            if article_title is not None or sections_node.children:
+                article_node.children.append(sections_node)
+                article_wrap.children.append(article_node)
+        feature_group.children.append(article_wrap)
+        nav.children.append(feature_group)
+    return "".join(child.render() if isinstance(child, merger.Element) else child
+                    for child in parser.root.children)
+
+
 def main(skill_dir, manifest):
     sys.path.insert(0, str(Path(skill_dir) / "scripts"))
     import merge_reports
@@ -210,6 +325,7 @@ def main(skill_dir, manifest):
         raise ValueError("所选功能附件全部标有草稿，请在任务中替换为定稿后重试：" + "、".join(drafts))
     merge_reports.merge(ready, output)
     html, _ = clean_merged_html.clean(output.read_text(encoding="utf-8"))
+    html = rebuild_navigation(html, merge_reports)
     # Add only the compatibility rules needed by the preserved internal report
     # cards. The installed merger owns the base manual stylesheet.
     html = html.replace("</style>", REPORT_ARTICLE_CSS + "</style>", 1)

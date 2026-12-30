@@ -72,6 +72,27 @@ class DraftManualTests(unittest.TestCase):
         self.assertNotIn("发布说明页头", html)
         self.assertIn("步骤内容", html)
 
+    def test_navigation_keeps_internal_heading_hierarchy_and_case_order(self):
+        first = source("需求A-市场报告.html", "日报", """
+            <main><article><h2>一、第一组</h2><h3>操作步骤</h3>
+            <div class="steps"><section><h4>1. 第一步</h4><p>步骤内容</p></section></div>
+            <h3>案例演示</h3><h4>案例一</h4><p>案例内容</p></article>
+            <article><h2>二、第二组</h2><h3>操作步骤</h3>
+            <div class="steps"><section><h4>1. 第二步</h4><p>第二步内容</p></section></div>
+            </article></main>
+        """)
+        html = merge_manual([first])
+        nav = html[html.index("<nav "):html.index("</nav>")]
+        self.assertIn("nav-article-title", nav)
+        self.assertIn("一、第一组", nav)
+        self.assertIn("操作步骤", nav)
+        self.assertIn("案例演示", nav)
+        self.assertLess(nav.index("一、第一组"), nav.index("操作步骤"))
+        self.assertLess(nav.index("操作步骤"), nav.index("1. 第一步"))
+        self.assertLess(nav.index("1. 第一步"), nav.index("案例演示"))
+        self.assertLess(nav.index("案例演示"), nav.index("案例一"))
+        self.assertLess(nav.index("案例一"), nav.index("二、第二组"))
+
     def test_only_drafts_request_final_attachments(self):
         report = source("搜索.html", "搜索", '<p class="draft-banner">草稿 · 部分内容未验证</p>')
         with self.assertRaisesRegex(ManualError, "全部.*草稿.*定稿"):
