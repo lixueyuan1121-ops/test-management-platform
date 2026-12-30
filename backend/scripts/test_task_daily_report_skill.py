@@ -215,13 +215,31 @@ class DailyReportSkillTests(unittest.TestCase):
         self.assertNotIn('|---|---:|---|', html)
         self.assertNotIn('2026-10-16',html)
 
+    def test_testing_report_groups_by_owner_and_omits_task_ids(self):
+        tasks = [
+            dict(id=1, title='桌面版优化', status='pending', owner='安改云'),
+            dict(id=2, title='输入框编辑', status='testing', owner='安改云'),
+            dict(id=3, title='云端资料库', status='testing', owner='刘方方'),
+        ]
+        report = service.generate_task_digest(self.payload(tasks))
+        content = report['content']
+        self.assertIn('### 安改云（测试中 1 项，待跟进 1 项，共 2 项）', content)
+        self.assertIn('### 刘方方（测试中 1 项，待跟进 0 项，共 1 项）', content)
+        self.assertIn('**桌面版优化**（待跟进）', content)
+        self.assertIn('**输入框编辑**（测试中）', content)
+        self.assertNotIn('**1**', content)
+        self.assertNotIn('**2**', content)
+        self.assertNotIn('**3**', content)
+        prompt, _ = service._invoke_skill({'tasks': tasks}, '--summary-prompt-json')
+        self.assertNotIn('安改云', prompt['prompt'])
+
     def test_template_integrity_and_upgrade_keeps_backup(self):
         manifest_path = self.skill/'platform-install.json'
         old = dict(self.manifest, adapter_sha256='previous-version', platform_adapter_version=1)
         manifest_path.write_text(json.dumps(old))
         with self.assertRaises(ValueError): install(self.archive, self.skill)
         upgraded = install(self.archive, self.skill, upgrade=True)
-        self.assertEqual(upgraded['platform_adapter_version'], 13)
+        self.assertEqual(upgraded['platform_adapter_version'], 14)
         backups = list(self.skill.parent.glob('installed.backup-*'))
         self.assertEqual(len(backups), 1)
         self.assertEqual(json.loads((backups[0]/'platform-install.json').read_text()), old)

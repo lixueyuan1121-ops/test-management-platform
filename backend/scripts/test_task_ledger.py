@@ -117,7 +117,7 @@ class LedgerTests(unittest.TestCase):
         url = '/api/task-ledger/digests/shared/' + self.db.query(TaskDigestPublication).one().code
         html = self.client.get(url).json()['data']['html']
         self.assertIn('筛选内任务', html); self.assertNotIn('筛选外任务', html)
-        self.assertIn('人工补充', html); self.assertIn('<h4>测试中</h4>', html)
+        self.assertIn('人工补充', html); self.assertIn('平台负责人（测试中 1 项，待跟进 0 项，共 1 项）', html)
         self.assertNotIn('测试中</h2>',html)
         again = self.client.post('/api/task-ledger/digests/publish', json=saved).json()['data']
         self.assertEqual(again['share_path'], saved['share_path'])
@@ -662,7 +662,7 @@ class LedgerTests(unittest.TestCase):
         content = result['content']
         self.assertIn('入队时标题', content)
         self.assertNotIn('后来修改的标题', content)
-        self.assertIn('### 测试中',content)
+        self.assertIn('### 平台负责人（测试中 1 项，待跟进 0 项，共 1 项）',content)
         self.assertNotIn('已上线',content)
         self.assertIn('3.27.0 测试日报',content)
         self.assertNotIn('3.28.0',content)
@@ -836,7 +836,7 @@ class LedgerTests(unittest.TestCase):
         self.assertNotIn('旧日报反馈保留', generated['content'])
         from app.models.task_digest import TaskDigestGeneration
         stored = __import__('json').loads(self.db.query(TaskDigestGeneration).one().input)
-        self.assertEqual(stored, {'product_name':'台账项目', 'tasks':[{'id':a['id'],'title':'筛选内任务','status':a['status'],'target_version':a['target_version']}]})
+        self.assertEqual(stored, {'product_name':'台账项目', 'tasks':[{'id':a['id'],'title':'筛选内任务','status':a['status'],'target_version':a['target_version'],'owner':'平台负责人'}]})
         self.assertNotIn('filter_summary', stored)
         self.assertEqual(self.db.query(DailyReport).one().summary, '旧日报反馈保留')
         self.assertNotIn(b['title'], generated['content'])
@@ -1073,8 +1073,7 @@ class LedgerTests(unittest.TestCase):
         self.client.patch(f"/api/tasks/{task['id']}", json={'risk_level':'red','assigned_to':1})
         self.assertEqual(self.db.get(Task,task['id']).assigned_to_ids,[1,2])
         digest=self.generate({'project_id':1,'task_ids':[task['id']],'report_date':self.today})
-        self.assertNotIn('平台负责人',digest['content'])
-        self.assertNotIn('平台成员',digest['content'])
+        self.assertIn('平台负责人、平台成员',digest['content'])
         self.assertIn('3.27.0',digest['content'])
         self.assertEqual(self.db.get(Task,task['id']).assigned_to_ids,[1,2])
         source={'rows':[{'source_row':2,'功能/需求':'来源简称','风险等级':'黄','测试负责人':'未知昵称'}]}

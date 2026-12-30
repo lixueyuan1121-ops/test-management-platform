@@ -23,7 +23,7 @@ def _invoke_skill(payload, mode):
     try:
         manifest = json.loads((skill_dir / 'platform-install.json').read_text())
         digest = hashlib.sha256(script.read_bytes()).hexdigest()
-        if (manifest['script_sha256'] != digest or manifest['platform_adapter_version'] != 13
+        if (manifest['script_sha256'] != digest or manifest['platform_adapter_version'] != 14
                 or manifest.get('skill_sha256') != hashlib.sha256((skill_dir / 'SKILL.md').read_bytes()).hexdigest()
                 or manifest.get('template_sha256') != hashlib.sha256((skill_dir / 'references/template.html').read_bytes()).hexdigest()
                 or manifest.get('platform_style_sha256') != hashlib.sha256((skill_dir / 'references/platform.css').read_bytes()).hexdigest()):
@@ -73,9 +73,10 @@ def render_task_digest_html(payload):
 
 def generate_task_digest(payload, provider=None, on_progress=None):
     from app.services.task_digest_summary import summarize, compose_version_summaries
-    # Only these two metadata fields may reach local layout; never model prompts.
+    # Only local layout metadata reaches the renderer; never model prompts.
     tasks = [{'id': task['id'], 'title': task['title'], 'status': task.get('status'),
-              'target_version': task.get('target_version')} for task in payload['tasks']]
+              'target_version': task.get('target_version'), 'owner': task.get('owner', '')}
+             for task in payload['tasks']]
     source = {'tasks': [{'id': task['id'], 'title': task['title']} for task in tasks]}
     summary = summarize(source, provider=provider, on_progress=on_progress)
     version_summaries = compose_version_summaries(tasks, summary, provider=provider, on_progress=on_progress)

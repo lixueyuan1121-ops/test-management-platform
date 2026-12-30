@@ -106,9 +106,15 @@ def generate_digest(body: DigestGenerate, db: Session = Depends(get_db), user: U
     assert_project_role(db, user, body.project_id, WRITE_ROLES)
     rows = selected_tasks(db, body.project_id, body.task_ids)
     from app.services import ai_jobs, generators
-    # Product, version and status are local layout inputs; AI receives titles only.
-    payload = {'product_name': db.get(Project, body.project_id).name, 'tasks': [dict(id=task.id, title=task.title,
-                             target_version=task.target_version, status=task.status.value) for task in rows]}
+    # Product, version, status and test owner are local layout inputs; AI receives titles only.
+    owner_ids = {uid for task in rows for uid in task.assigned_to_ids}
+    owner_names = dict(db.query(User.id, User.name).filter(User.id.in_(owner_ids)).all()) if owner_ids else {}
+    def owner_name(task):
+        return '、'.join(name for uid in task.assigned_to_ids
+                        if (name := (owner_names.get(uid) or '').strip()))
+    payload = {'product_name': db.get(Project, body.project_id).name, 'tasks': [dict(
+        id=task.id, title=task.title, target_version=task.target_version, status=task.status.value,
+        owner=owner_name(task)) for task in rows]}
     provider = generators.DEFAULT_PROVIDER
     if not generators.get_provider(provider).is_available():
         raise HTTPException(503, detail='平台 AI 服务不可用，暂时无法总结日报')
