@@ -191,6 +191,28 @@ class DailyReportSkillTests(unittest.TestCase):
         self.assertNotIn('linear-gradient',html)
         self.assertIn('class="no"',html)
         self.assertNotIn('class="stats"',html)
+
+    def test_edited_markdown_tables_render_as_html_tables(self):
+        report = dict(title='测试进展汇报', content='\n'.join([
+            '## 一页总览',
+            '',
+            '| 状态 | 数量 | 当前结论 |',
+            '|---|---:|---|',
+            '| 正在测试 | 13 | **大版本回归** |',
+            '| 待跟进 | 3 | 等签名包 |',
+            '',
+            '## 待跟进',
+            '',
+            '| ID | 任务 | 负责人 | 下一步 |',
+            '|---|---|---|---|',
+            '| 1093 | 桌面版优化 | 安改云 | https://example.test/?id=1093&kind=sign |']))
+        html = service.render_task_digest_html(report)
+        self.assertEqual(html.count('class="report-table"'), 2)
+        self.assertIn('<th scope="col">状态</th>', html)
+        self.assertIn('<td><strong>大版本回归</strong></td>', html)
+        self.assertIn('href="https://example.test/?id=1093&amp;kind=sign"', html)
+        self.assertNotIn('| 状态 | 数量 |', html)
+        self.assertNotIn('|---|---:|---|', html)
         self.assertNotIn('2026-10-16',html)
 
     def test_template_integrity_and_upgrade_keeps_backup(self):

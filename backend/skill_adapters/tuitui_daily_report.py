@@ -248,26 +248,69 @@ def render_platform_html(report):
             rendered.append(safe)
         return ''.join(rendered)
 
+    def table_cells(value):
+        """Split one Markdown table row while allowing escaped pipe characters."""
+        text = value.strip()
+        if text.startswith('|'):
+            text = text[1:]
+        if text.endswith('|'):
+            text = text[:-1]
+        return [cell.strip().replace('\\|', '|') for cell in re.split(r'(?<!\\)\|', text)]
+
+    def is_table_separator(value):
+        cells = table_cells(value)
+        return len(cells) >= 2 and all(re.fullmatch(r':?-{3,}:?', cell) for cell in cells)
+
+    def is_table_row(value):
+        return '|' in value and len(table_cells(value)) >= 2
+
     # Preserve edited Markdown and historical reports; version headings add hierarchy.
     blocks = [{'heading': '', 'mode': None, 'groups': []}]
     block = blocks[0]
-    current = {'heading': '', 'items': [], 'paragraphs': []}
+    current = {'heading': '', 'items': [], 'paragraphs': [], 'tables': []}
     block['groups'].append(current)
-    for line_no, line in enumerate(report['content'].splitlines()):
+    source_lines = report['content'].splitlines()
+    line_no = 0
+    while line_no < len(source_lines):
+        line = source_lines[line_no]
+        # The editable report is Markdown, while the external page uses a
+        # dedicated renderer. Parse contiguous GFM-style tables here so they
+        # become real HTML tables instead of escaped pipe-delimited text.
+        if (line_no + 1 < len(source_lines) and is_table_row(line)
+                and is_table_separator(source_lines[line_no + 1])):
+            headers = table_cells(line)
+            rows = []
+            line_no += 2
+            while line_no < len(source_lines) and is_table_row(source_lines[line_no]):
+                if is_table_separator(source_lines[line_no]):
+                    line_no += 1
+                    continue
+                row = table_cells(source_lines[line_no])
+                if len(row) < len(headers):
+                    row.extend([''] * (len(headers) - len(row)))
+                elif len(row) > len(headers):
+                    row = row[:len(headers) - 1] + [' | '.join(row[len(headers) - 1:])]
+                rows.append(row)
+                line_no += 1
+            current.setdefault('tables', []).append({'headers': headers, 'rows': rows})
+            continue
         version = re.fullmatch(r'## (.+) (版本更新说明|测试日报)', line)
         if version:
             block = {'heading': version.group(1) + ' ' + version.group(2), 'version': version.group(1),
                      'mode': 'release' if version.group(2) == '版本更新说明' else 'daily', 'groups': []}
             blocks.append(block)
-            current = {'heading': '', 'items': [], 'paragraphs': []}
+            current = {'heading': '', 'items': [], 'paragraphs': [], 'tables': []}
             block['groups'].append(current)
+            line_no += 1
             continue
         heading = re.fullmatch(r'\*\*(.+)\*\*', line) or re.fullmatch(r'#{1,4} (.+)', line)
         if heading:
             label = heading.group(1)
             if line_no == 0 and (label == report['title'] or label.endswith('测试日报')):
+                line_no += 1
                 continue
-            current = {'heading': label, 'items': [], 'paragraphs': [], 'level': 4 if line.startswith('#### ') else 3}
+            current = {'heading': label, 'items': [], 'paragraphs': [], 'tables': [],
+                       'level': 4 if line.startswith('#### ') else 3}
             block['groups'].append(current)
         elif re.match(r'^\d+\. ', line):
             number, value = line.split('. ', 1)
@@ -279,15 +322,25 @@ def render_platform_html(report):
                 current['items'][-1][1].append(line)
             else:
                 current['paragraphs'].append(line)
+        line_no += 1
+
+    def render_table(table):
+        headers = ''.join('<th scope="col">' + inline(cell) + '</th>' for cell in table['headers'])
+        rows = ''.join('<tr>' + ''.join('<td>' + inline(cell) + '</td>' for cell in row) + '</tr>'
+                       for row in table['rows'])
+        return ('<div class="report-table-wrap"><table class="report-table">'
+                '<thead><tr>' + headers + '</tr></thead><tbody>' + rows +
+                '</tbody></table></div>')
 
     def render_group(group, nested=False, region=False):
         # Apply the same display rule when republishing historical/edited snapshots.
         # Keep saved source intact; real follow-ups remain in their own sections.
         if group['heading'] in ('发布说明', '日报小结'):
             return ''
-        if not group['items'] and not group['paragraphs'] and not group['heading']:
+        if not group['items'] and not group['paragraphs'] and not group.get('tables') and not group['heading']:
             return ''
         paragraphs = ''.join('<p class="paragraph">' + inline(line) + '</p>' for line in group['paragraphs'])
+        tables = ''.join(render_table(table) for table in group.get('tables', []))
         rendered_items = []
         for number, lines in group['items']:
             value = lines[0]
@@ -313,9 +366,9 @@ def render_platform_html(report):
             tag = 'h5' if tag == 'h4' else 'h4'
         heading = '<' + tag + '>' + escape(group['heading']) + '</' + tag + '>' if group['heading'] else ''
         notes = ''
-        if group['heading'] and not paragraphs and not rendered_items:
+        if group['heading'] and not paragraphs and not tables and not rendered_items:
             notes = ' class="section-label"'
-        return '<section' + notes + '>' + heading + paragraphs + ''.join(rendered_items) + '</section>'
+        return '<section' + notes + '>' + heading + paragraphs + tables + ''.join(rendered_items) + '</section>'
 
     def header_intro(block):
         return ''.join('<p class="sub">' + inline(line.removeprefix('版本概览：')) + '</p>'
