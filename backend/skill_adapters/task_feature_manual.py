@@ -132,14 +132,14 @@ def group_attachment_articles(root, merger, label):
         nested_articles = list(original.walk("article"))
         for nested in nested_articles:
             keep_article_format(nested)
-        # Always add a synthetic attachment heading.  Otherwise a report with
-        # exactly one article lets the upstream merger consume its original h2
-        # as the feature title, which removes that heading from the正文.
-        original.children.insert(0, merger.Element("h2", children=[label]))
         # Keep a synthetic article boundary around a single uploaded report.
         # Without it, the pinned merger falls back to the whole <main> and its
         # header paragraphs fail the正文保留检查 after sanitization.
-        wrapper = merger.Element("article", children=[original])
+        # Keep the synthetic attachment heading outside the preserved report
+        # card so the original h2 remains inside that card.
+        wrapper = merger.Element("article", children=[
+            merger.Element("h2", children=[label]), original
+        ])
         insert_at = parent.children.index(original)
         parent.children.remove(original)
         parent.children.insert(insert_at, wrapper)

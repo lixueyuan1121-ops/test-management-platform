@@ -71,6 +71,7 @@ class DraftManualTests(unittest.TestCase):
         html = merge_manual([report])
         self.assertEqual(html.count('class="feature-section"'), 1)
         self.assertEqual(html.count('class="report-article"'), 1)
+        self.assertIn('class="feature-section" id="feature-1"', html)
         self.assertIn('class="report-article"><h2>智能体发现与调用</h2>', html)
         self.assertNotIn("发布说明页头", html)
         self.assertIn("步骤内容", html)
