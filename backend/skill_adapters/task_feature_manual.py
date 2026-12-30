@@ -16,6 +16,21 @@ STATIC_TAGS = set(("html body title main article section div span p h1 h2 h3 h4 
 # 浏览器「网页，全部」导出的同级资源目录。只识别引用，不解析或打开其路径。
 LOCAL_SIDECAR = re.compile(r"(?:\./)?[^/\\:?#]+_files/[^/\\:?#]+\.(?:png|jpe?g|webp|gif)", re.I)
 
+# The pinned merger turns nested report articles into ``div`` elements. Keep
+# the original report-card appearance after that structural conversion.
+REPORT_ARTICLE_CSS = """
+.feature-section .report-article{background:#fff;margin-top:28px;border-radius:16px;padding:36px}
+.feature-section .report-article h2{font-size:27px;line-height:1.5;margin:0 0 18px}
+.feature-section .report-article h3{font-size:22px;margin:32px 0 14px}
+.feature-section .report-article h4{font-size:18px;margin:22px 0 10px}
+.feature-section .report-article p{margin:12px 0}
+.feature-section .report-article .summary{font-size:19px}
+.feature-section .report-article .editor{max-width:100%;margin:auto}
+.feature-section .report-article .entry-path{font-size:15px;color:#667085;margin:6px 0 10px}
+.feature-section .report-article .entry-cond{color:#667085}
+@media(max-width:700px){.feature-section .report-article{padding:24px 18px}.feature-section .report-article h2{font-size:24px}}
+"""
+
 
 def chapter_images(root, merger):
     """按合并器选章规则找正文截图。模板外壳、按钮和预览层不一定进入手册。"""
@@ -89,13 +104,24 @@ def _top_level_articles(root, merger):
 
 def group_attachment_articles(root, merger, label):
     """Keep one top-level manual chapter per uploaded feature-report file."""
+    def keep_article_format(article):
+        # The pinned merger later changes nested <article> tags to <div> so it
+        # will not count them as extra chapters. Keep the original card layout
+        # through a stable class that is styled above.
+        classes = (article.attrs.get("class") or "").split()
+        if "report-article" not in classes:
+            classes.append("report-article")
+        article.attrs["class"] = " ".join(classes)
+        article.tag = "div"
+
     entries = _top_level_articles(root, merger)
     if len(entries) == 1:
         # A hand-authored report can use one outer article with nested feature
         # articles.  They are still part of the same uploaded task report.
+        keep_article_format(entries[0][1])
         nested_articles = list(entries[0][1].walk("article"))
         for nested in nested_articles:
-            nested.tag = "div"
+            keep_article_format(nested)
         if nested_articles:
             entries[0][1].children.insert(0, merger.Element("h2", children=[label]))
         return
@@ -108,9 +134,9 @@ def group_attachment_articles(root, merger, label):
     # original sections, including nested ones, to content containers so only
     # the synthetic wrapper is treated as the task-level chapter.
     for article in wrapper.children:
-        article.tag = "div"
+        keep_article_format(article)
         for nested in article.walk("article"):
-            nested.tag = "div"
+            keep_article_format(nested)
     wrapper.children.insert(0, merger.Element("h2", children=[label]))
 
     insert_at = first_parent.children.index(first_article)
@@ -176,6 +202,9 @@ def main(skill_dir, manifest):
         raise ValueError("所选功能附件全部标有草稿，请在任务中替换为定稿后重试：" + "、".join(drafts))
     merge_reports.merge(ready, output)
     html, _ = clean_merged_html.clean(output.read_text(encoding="utf-8"))
+    # Add only the compatibility rules needed by the preserved internal report
+    # cards. The installed merger owns the base manual stylesheet.
+    html = html.replace("</style>", REPORT_ARTICLE_CSS + "</style>", 1)
     if drafts:
         names = "、".join(escape(name) for name in drafts)
         html = html.replace("</header>", f"<p>以下附件为草稿，待确认后收录：{names}</p></header>", 1)

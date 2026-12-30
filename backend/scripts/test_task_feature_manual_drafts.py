@@ -46,6 +46,19 @@ class DraftManualTests(unittest.TestCase):
         for title in ("A 功能一", "A 功能二", "B 功能一", "B 功能二", "B 功能三"):
             self.assertIn(title + "内容", html)
 
+    def test_report_article_cards_keep_the_original_internal_layout(self):
+        first = source("需求A-市场报告.html", "日报", """
+            <main><article><h2>一、第一组</h2><p class="summary">第一组说明</p>
+            <div class="steps"><section><h4>1. 第一步</h4><p>第一步内容</p></section></div>
+            </article><article><h2>二、第二组</h2><p>第二组说明</p></article></main>
+        """)
+        html = merge_manual([first])
+        self.assertEqual(html.count('class="report-article"'), 2)
+        self.assertIn('class="report-article"><h2>一、第一组</h2>', html)
+        self.assertIn('class="report-article"><h2>二、第二组</h2>', html)
+        self.assertIn('.feature-section .report-article{background:#fff', html)
+        self.assertIn('class="steps"><section', html)
+
     def test_only_drafts_request_final_attachments(self):
         report = source("搜索.html", "搜索", '<p class="draft-banner">草稿 · 部分内容未验证</p>')
         with self.assertRaisesRegex(ManualError, "全部.*草稿.*定稿"):
