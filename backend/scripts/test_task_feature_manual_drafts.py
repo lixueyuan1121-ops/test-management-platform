@@ -56,6 +56,8 @@ class DraftManualTests(unittest.TestCase):
         self.assertEqual(html.count('class="report-article"'), 2)
         self.assertIn('class="report-article"><h2>一、第一组</h2>', html)
         self.assertIn('class="report-article"><h2>二、第二组</h2>', html)
+        self.assertIn('.feature-section{background:transparent;border:0;padding:0}', html)
+        self.assertIn('.feature-section>h2[id$="-title"]{background:#fff', html)
         self.assertIn('.feature-section .report-article{background:#fff', html)
         self.assertIn('class="steps"><section', html)
 
@@ -69,6 +71,7 @@ class DraftManualTests(unittest.TestCase):
         html = merge_manual([report])
         self.assertEqual(html.count('class="feature-section"'), 1)
         self.assertEqual(html.count('class="report-article"'), 1)
+        self.assertIn('class="report-article"><h2>智能体发现与调用</h2>', html)
         self.assertNotIn("发布说明页头", html)
         self.assertIn("步骤内容", html)
 

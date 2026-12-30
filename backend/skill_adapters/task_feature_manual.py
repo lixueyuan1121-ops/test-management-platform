@@ -17,8 +17,12 @@ STATIC_TAGS = set(("html body title main article section div span p h1 h2 h3 h4 
 LOCAL_SIDECAR = re.compile(r"(?:\./)?[^/\\:?#]+_files/[^/\\:?#]+\.(?:png|jpe?g|webp|gif)", re.I)
 
 # The pinned merger turns nested report articles into ``div`` elements. Keep
-# the original report-card appearance after that structural conversion.
+# the original report-card appearance after that structural conversion. The
+# feature section itself is transparent so its child cards retain the spacing
+# and boundaries from the uploaded report.
 REPORT_ARTICLE_CSS = """
+.feature-section{background:transparent;border:0;padding:0}
+.feature-section>h2[id$="-title"]{background:#fff;border:1px solid #e7e9ef;margin:0;border-radius:16px;padding:30px}
 .feature-section .report-article{background:#fff;margin-top:28px;border-radius:16px;padding:36px}
 .feature-section .report-article h2{font-size:27px;line-height:1.5;margin:0 0 18px}
 .feature-section .report-article h3{font-size:22px;margin:32px 0 14px}
@@ -28,7 +32,7 @@ REPORT_ARTICLE_CSS = """
 .feature-section .report-article .editor{max-width:100%;margin:auto}
 .feature-section .report-article .entry-path{font-size:15px;color:#667085;margin:6px 0 10px}
 .feature-section .report-article .entry-cond{color:#667085}
-@media(max-width:700px){.feature-section .report-article{padding:24px 18px}.feature-section .report-article h2{font-size:24px}}
+@media(max-width:700px){.feature-section>h2[id$="-title"]{padding:24px 18px}.feature-section .report-article{padding:24px 18px}.feature-section .report-article h2{font-size:24px}}
 .manual-nav .nav-articles{margin-top:6px}
 .manual-nav .nav-article{border-top:1px solid #edf0f5;padding:10px 0 2px}
 .manual-nav .nav-article-title{font-weight:700;color:#242a3a}
@@ -128,8 +132,10 @@ def group_attachment_articles(root, merger, label):
         nested_articles = list(original.walk("article"))
         for nested in nested_articles:
             keep_article_format(nested)
-        if nested_articles:
-            original.children.insert(0, merger.Element("h2", children=[label]))
+        # Always add a synthetic attachment heading.  Otherwise a report with
+        # exactly one article lets the upstream merger consume its original h2
+        # as the feature title, which removes that heading from the正文.
+        original.children.insert(0, merger.Element("h2", children=[label]))
         # Keep a synthetic article boundary around a single uploaded report.
         # Without it, the pinned merger falls back to the whole <main> and its
         # header paragraphs fail the正文保留检查 after sanitization.
