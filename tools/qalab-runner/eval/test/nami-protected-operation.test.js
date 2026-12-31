@@ -74,6 +74,24 @@ test('already selected first option submits without toggling it', async t => {
   assert.equal(await frame.evaluate(() => window.optionClicks), 0);
 });
 
+test('legacy protected card without selected markers uses the newly enabled submit button', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const options = [...window.card.querySelectorAll('.ask-form__option')];
+    const submit = window.card.querySelector('.ask-form__btn--ok');
+    submit.disabled = true;
+    options.forEach(option => {
+      option.className = 'ask-form__option';
+      option.removeAttribute('aria-selected');
+      option.onclick = null;
+    });
+    options[0].onclick = () => { submit.disabled = false; };
+    submit.onclick = () => { window.answers.push('允许本次操作'); window.card.remove(); };
+  });
+  await r._dismissConfirmDialogs();
+  assert.deepEqual(await frame.evaluate(() => window.answers), ['允许本次操作']);
+});
+
 test('floating choice follows position 1 even if option order changes', async t => {
   const { r, frame } = await fixture(t, { reversed: true });
   await r._dismissConfirmDialogs();

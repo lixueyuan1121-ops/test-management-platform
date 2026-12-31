@@ -14,7 +14,10 @@ async function isSelectedOption(option, hints = DEFAULT_SELECTED_HINTS) {
     const truthy = value => ['true', '1', 'selected', 'active', 'checked', 'chosen'].includes(String(value || '').toLowerCase());
     const hasState = node => {
       if (!node || node.nodeType !== 1) return false;
-      for (const name of ['aria-selected', 'aria-checked', 'data-selected', 'data-checked', 'data-state', 'data-status']) {
+      for (const name of [
+        'aria-selected', 'aria-checked', 'aria-pressed', 'aria-current',
+        'data-selected', 'data-checked', 'data-state', 'data-status', 'data-active'
+      ]) {
         if (truthy(node.getAttribute(name))) return true;
       }
       if (node.checked === true || node.selected === true) return true;
@@ -105,39 +108,72 @@ async function handleAskForm(runner) {
     const groups = card.locator(P.askFormOptionsGroupSelector || '.ask-form__options');
     const scopes = await groups.count() ? await groups.all() : [card];
     const submit = card.locator(P.askFormSubmitSelector || '.ask-form__btn--ok');
-    const clickAndConfirm = async option => {
+    const clickAndConfirm = async (option, otherWasSelected = false) => {
       const submitWasEnabled = await submit.isEnabled().catch(() => false);
       const hasTextField = await option.locator(TEXT_FIELDS).count().catch(() => 0) > 0;
+      let didClick = false;
+      const confirmSelection = async () => {
+        const deadline = Date.now() + 1200;
+        while (!await selected(option) && Date.now() < deadline) await runner.page.waitForTimeout(50);
+        if (await selected(option)) return true;
+        // 旧版反问卡片不暴露 selected/aria 状态，只在点击后放开提交按钮。
+        // 仅对无输入项的选择题接受这个证据，避免把“其它”题误判成已完成。
+        // 点击动作本身必须成功，防止提交按钮原本可用时吞掉点击失败。
+        const accepted = didClick && !hasTextField && await submit.isEnabled().catch(() => false) &&
+          (!submitWasEnabled || !otherWasSelected);
+        if (accepted) runner.logger?.info(`       ↳ [${runner.label}] 反问第 1 项未暴露选中标记，已用提交按钮可用状态确认点击生效`);
+        return accepted;
+      };
       const targets = [
-        option,
-        option.locator('.ask-form__option-label, [role="radio"], [role="option"], input, button').first()
+        // 先点真正的交互元素。部分版本的外层 .ask-form__option 只是布局容器，
+        // 直接点它不会触发组件的选中逻辑。
+        option.locator('input[type="radio"], input[type="checkbox"]').first(),
+        option.locator('[role="radio"], [role="option"], [role="menuitemradio"], button, .ask-form__option-label').first(),
+        option
       ];
       for (const target of targets) {
         if (await target.count().catch(() => 0) === 0 || !await target.isVisible().catch(() => false)) continue;
-        await target.click({ timeout: 2000 }).catch(() => {});
-        const deadline = Date.now() + 2000;
-        while (!await selected(option) && Date.now() < deadline) await runner.page.waitForTimeout(50);
-        if (await selected(option)) return true;
-        // 少数版本不暴露任何选中属性，只把提交按钮从 disabled 切为可用。
-        // 仅在点击前按钮确实禁用、当前选项没有填空字段时采用这个证据，避免把“其它”题误判为已选。
-        if (!submitWasEnabled && !hasTextField && await submit.isEnabled().catch(() => false)) return true;
+        try {
+          const inputType = await target.getAttribute('type').catch(() => null);
+          if (inputType === 'radio' || inputType === 'checkbox') await target.check({ force: true, timeout: 1200 });
+          else await target.click({ force: true, timeout: 1200 });
+          didClick = true;
+        } catch (_) { continue; }
+        if (await confirmSelection()) return true;
+      }
+      // Web Components 可能把可点击节点放在 Playwright 选择器看不到的开放子树里。
+      // 通过 DOM click 再补一次，事件仍会沿真实 DOM 冒泡到组件。
+      if (await option.count().catch(() => 0) > 0) {
+        try {
+          await option.evaluate(el => {
+            const input = el.querySelector('input[type="radio"], input[type="checkbox"]');
+            if (input && typeof input.click === 'function') input.click();
+            else if (typeof el.click === 'function') el.click();
+          });
+          didClick = true;
+          if (await confirmSelection()) return true;
+        } catch (_) {}
       }
       return false;
     };
     for (const scope of scopes) {
       const options = scope.locator(optionSel);
       let chosen = null;
+      let chosenIndex = -1;
+      // 测评流程统一选择每道题的第一个可见选项，不沿用上一次卡片残留的答案。
       for (let i = 0; i < await options.count(); i++) {
-        const option = options.nth(i);
-        if (!await option.isVisible()) continue;
-        if (await selected(option)) { chosen = option; break; }
+        if (await options.nth(i).isVisible()) { chosen = options.nth(i); chosenIndex = i; break; }
       }
-      if (!chosen) {
+      if (chosen) {
+        let otherWasSelected = false;
         for (let i = 0; i < await options.count(); i++) {
-          if (await options.nth(i).isVisible()) { chosen = options.nth(i); break; }
+          const option = options.nth(i);
+          if (i !== chosenIndex && await option.isVisible() && await selected(option)) {
+            otherWasSelected = true; break;
+          }
         }
-        if (chosen) {
-          if (!await clickAndConfirm(chosen)) throw fail('无法确认反问选项已选中');
+        if (!await selected(chosen) && !await clickAndConfirm(chosen, otherWasSelected)) {
+          throw fail('无法确认反问第 1 项已选中');
         }
       }
       if (chosen) record.selections.push((await chosen.locator('.ask-form__option-label').allTextContents()).join(' ').trim());

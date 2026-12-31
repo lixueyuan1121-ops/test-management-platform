@@ -245,6 +245,58 @@ test('uses the newly enabled submit button when a legacy card exposes no selecte
   assert.equal(await frame.evaluate(() => window.card.isConnected), false);
 });
 
+test('choice-only card with an initially enabled submit still clicks the first option', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const card = window.card;
+    const option = card.querySelector('.ask-form__option');
+    option.querySelector('.answer')?.remove();
+    option.className = 'ask-form__option'; option.removeAttribute('aria-selected');
+    window.clicked = [];
+    option.onclick = () => window.clicked.push(0);
+    const second = option.cloneNode(true);
+    second.querySelector('.ask-form__option-label').textContent = '第二项';
+    second.onclick = () => window.clicked.push(1);
+    option.parentElement.append(second);
+    const third = second.cloneNode(true);
+    third.querySelector('.ask-form__option-label').textContent = '第三项';
+    third.onclick = () => window.clicked.push(2);
+    option.parentElement.append(third);
+    const submit = card.querySelector('.ask-form__btn--ok');
+    submit.disabled = false;
+    submit.onclick = () => { window.events.push('choice'); card.remove(); };
+  });
+  await r._dismissConfirmDialogs();
+  assert.deepEqual(await frame.evaluate(() => window.clicked), [0]);
+  assert.deepEqual(await frame.evaluate(() => window.events), ['choice']);
+});
+
+test('preselected second option is replaced by the first option', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const card = window.card;
+    const group = card.querySelector('.ask-form__options');
+    const first = card.querySelector('.ask-form__option');
+    first.querySelector('.answer')?.remove();
+    first.className = 'ask-form__option'; first.removeAttribute('aria-selected');
+    const second = first.cloneNode(true);
+    second.querySelector('.ask-form__option-label').textContent = '第二项';
+    second.classList.add('is-selected'); second.setAttribute('aria-selected', 'true');
+    first.onclick = () => {
+      first.classList.add('is-selected'); first.setAttribute('aria-selected', 'true');
+      second.classList.remove('is-selected'); second.setAttribute('aria-selected', 'false');
+    };
+    group.append(second);
+    const submit = card.querySelector('.ask-form__btn--ok'); submit.disabled = false;
+    submit.onclick = () => {
+      window.events.push(card.querySelector('.is-selected .ask-form__option-label').textContent);
+      card.remove();
+    };
+  });
+  await r._dismissConfirmDialogs();
+  assert.deepEqual(await frame.evaluate(() => window.events), ['其它']);
+});
+
 test('web retry cannot reload or start another conversation after clarification failure', async () => {
   const r = new DialogRunner(null, platform, { retryTimes: 2, retryDelay: 1 });
   let sends = 0;

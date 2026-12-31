@@ -794,11 +794,32 @@ class DialogRunner {
       const first = options.nth(0), second = options.nth(1);
       const selectedHints = askForm.selectedHintsFor(this.platform);
       const selected = opt => askForm.isSelectedOption(opt, selectedHints);
-      if (!await selected(first)) await first.click({ timeout: 2000 });
+      const submit = card.locator(this.platform.askFormSubmitSelector || '.ask-form__btn--ok');
+      const submitWasEnabled = await submit.isEnabled().catch(() => false);
+      let didClick = false;
+      if (!await selected(first)) {
+        const targets = [
+          first.locator('input[type="radio"], input[type="checkbox"]').first(),
+          first.locator('[role="radio"], [role="option"], [role="menuitemradio"], button, .ask-form__option-label').first(),
+          first
+        ];
+        for (const target of targets) {
+          if (await target.count().catch(() => 0) === 0 || !await target.isVisible().catch(() => false)) continue;
+          try {
+            const inputType = await target.getAttribute('type').catch(() => null);
+            if (inputType === 'radio' || inputType === 'checkbox') await target.check({ force: true, timeout: 1200 });
+            else await target.click({ force: true, timeout: 1200 });
+            didClick = true;
+          } catch (_) { continue; }
+          const clickedDeadline = Date.now() + 1200;
+          while (!await selected(first) && Date.now() < clickedDeadline) await this.page.waitForTimeout(50);
+          if (await selected(first)) break;
+        }
+      }
       const deadline = Date.now() + 2000;
       while ((!await selected(first) || await selected(second)) && Date.now() < deadline) await this.page.waitForTimeout(50);
-      if (!await selected(first) || await selected(second)) throw fail('未能确认第 1 项已选中');
-      const submit = card.locator(this.platform.askFormSubmitSelector || '.ask-form__btn--ok');
+      const fallbackSelection = didClick && !submitWasEnabled && !await selected(second) && await submit.isEnabled().catch(() => false);
+      if ((!await selected(first) && !fallbackSelection) || await selected(second)) throw fail('未能确认第 1 项已选中');
       if (await submit.count() !== 1 || !await submit.isVisible() || !await submit.isEnabled()) throw fail('提交按钮不可用');
       // 等待 Lit 更新后再次核对，防止换题时沿用上一题的选中状态。
       const currentKey = await readKey();
