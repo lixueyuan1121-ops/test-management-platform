@@ -785,8 +785,14 @@ class DialogRunner {
         el.querySelector('.ask-form__title')?.textContent,
         el.querySelector('.ask-form__desc')?.textContent,
         [...el.querySelectorAll('.ask-form__option-label')].map(opt => opt.textContent)
-      ]));
+      ]), undefined, { timeout: this.execution.protectedOperationDomTimeoutMs ?? 1500 }).catch(() => null);
       const key = await readKey();
+      if (!key) {
+        // Lit 重渲染期间旧卡片 locator 可能短暂脱离 DOM。保留待处理信号，
+        // 让下一轮重新定位当前可见卡片，而不是把一次渲染抖动记成失败。
+        state.pending = null;
+        return true;
+      }
       if (state.pending?.key === key) {
         if (Date.now() - state.pending.submittedAt > 15000) throw fail('第 1 项已提交，但确认卡片超过 15 秒未消失');
         return true; // 等待提交结果，不重复批准同一请求，也不把等待中的旧答案判成完成。
@@ -823,7 +829,11 @@ class DialogRunner {
       if (await submit.count() !== 1 || !await submit.isVisible() || !await submit.isEnabled()) throw fail('提交按钮不可用');
       // 等待 Lit 更新后再次核对，防止换题时沿用上一题的选中状态。
       const currentKey = await readKey();
-      if (currentKey !== key) throw fail('操作请求在确认期间发生变化');
+      if (!currentKey || currentKey !== key) {
+        state.pending = null;
+        this.logger?.info(`       ↳ [${this.label}] 反问卡片已刷新，重新读取当前题目后再提交`);
+        return true;
+      }
       await submit.click({ timeout: 2000 });
       state.pending = { key, submittedAt: Date.now() };
       if (this.logger) this.logger.info(`       ↳ [${this.label}] 受保护操作浮层：已选择第 1 项并提交，等待卡片关闭`);

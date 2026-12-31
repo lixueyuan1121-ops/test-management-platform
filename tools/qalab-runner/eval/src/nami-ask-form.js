@@ -9,7 +9,7 @@ function selectedHintsFor(platform = {}) {
   ])];
 }
 
-async function isSelectedOption(option, hints = DEFAULT_SELECTED_HINTS) {
+async function isSelectedOption(option, hints = DEFAULT_SELECTED_HINTS, timeout = 1500) {
   return option.evaluate((el, selectedHints) => {
     const truthy = value => ['true', '1', 'selected', 'active', 'checked', 'chosen'].includes(String(value || '').toLowerCase());
     const hasState = node => {
@@ -43,7 +43,7 @@ async function isSelectedOption(option, hints = DEFAULT_SELECTED_HINTS) {
       if (hasState(parent)) return true;
     }
     return false;
-  }, hints);
+  }, hints, { timeout });
 }
 
 function newState(context = {}) {
@@ -84,8 +84,9 @@ async function handleAskForm(runner) {
     return { request: String(el.questionKey || ''), title,
       key: JSON.stringify([el.questionKey || el[prop], title,
         [...root.querySelectorAll('.ask-form__option-label')].map(e => e.textContent)]) };
-  });
-  const identity = await readIdentity();
+  }, undefined, { timeout: runner.execution.askFormDomTimeoutMs ?? 1500 });
+  const identity = await readIdentity().catch(() => null);
+  if (!identity) return false;
   if (state.pending?.key === identity.key) {
     if (Date.now() - state.pending.submittedAt > (runner.execution.askFormSubmitTimeoutMs ?? 15000)) {
       state.pending.record.status = 'submit_timeout';
@@ -104,7 +105,7 @@ async function handleAskForm(runner) {
     // 不同版本把选中态放在 option、内部 label/radio 或 open Shadow DOM 中。
     // 配置中的 is-selected 仍优先，同时保留通用语义状态，避免点击成功后因读错状态而报错。
     const selectedHints = selectedHintsFor(P);
-    const selected = option => isSelectedOption(option, selectedHints);
+    const selected = option => isSelectedOption(option, selectedHints, runner.execution.askFormDomTimeoutMs ?? 1500);
     const groups = card.locator(P.askFormOptionsGroupSelector || '.ask-form__options');
     const scopes = await groups.count() ? await groups.all() : [card];
     const submit = card.locator(P.askFormSubmitSelector || '.ask-form__btn--ok');
@@ -210,12 +211,20 @@ async function handleAskForm(runner) {
         } else if (filled.get(i).text !== value) throw fail('输入内容在等待提交时发生变化');
       }
     };
-    if ((await readIdentity()).key !== identity.key) throw fail('填写期间反问题目发生变化，未提交');
+    const beforeFill = await readIdentity().catch(() => null);
+    if (!beforeFill || beforeFill.key !== identity.key) {
+      record.status = 'replaced';
+      return false;
+    }
     if (await submit.count() !== 1) throw fail('未找到唯一的反问提交按钮');
     const deadline = Date.now() + (runner.execution.askFormReadyTimeoutMs ?? 3000);
     // 部分版本选中其它后异步挂载输入，等待时持续检查，而不是盲点禁用按钮。
     do {
-      if ((await readIdentity()).key !== identity.key) throw fail('填写期间反问题目发生变化，未提交');
+      const current = await readIdentity().catch(() => null);
+      if (!current || current.key !== identity.key) {
+        record.status = 'replaced';
+        return false;
+      }
       await fillFields();
       if (await submit.isEnabled()) break;
       await runner.page.waitForTimeout(100);
@@ -223,7 +232,11 @@ async function handleAskForm(runner) {
     if (!await submit.isEnabled()) throw fail('填写后提交按钮仍不可用，请检查必填项或输入校验');
     const valid = await card.locator('input:visible, textarea:visible').evaluateAll(els => els.every(el => !el.checkValidity || el.checkValidity()));
     if (!valid) throw fail('反问表单未通过输入校验');
-    if ((await readIdentity()).key !== identity.key) throw fail('提交前反问题目发生变化，未提交');
+    const beforeSubmit = await readIdentity().catch(() => null);
+    if (!beforeSubmit || beforeSubmit.key !== identity.key) {
+      record.status = 'replaced';
+      return false;
+    }
     state.pending = { key: identity.key, submittedAt: Date.now(), record };
     await submit.click({ timeout: 2000 });
     record.status = 'submitted';
@@ -231,6 +244,12 @@ async function handleAskForm(runner) {
     runner.logger?.info(`       ↳ [${runner.label}] 专家反问：已填写 ${record.answers.length} 项并提交，等待关闭或下一题`);
     return true;
   } catch (error) {
+    const transient = /Timeout|detached|not attached|Target closed|execution context|not connected/i.test(error?.message || '');
+    if (transient && Date.now() - Date.parse(record.started_at) < (runner.execution.askFormDomRetryMs ?? 8000)) {
+      record.status = 'rerendering';
+      runner.logger?.info(`       ↳ [${runner.label}] 反问卡片正在重渲染，稍后重新定位并继续`);
+      return false;
+    }
     record.status = 'failed'; record.error = error.message;
     throw error.message.startsWith('[NAMI_ASK_FORM]') ? error : fail(error.message.split('\n')[0]);
   }

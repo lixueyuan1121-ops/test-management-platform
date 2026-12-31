@@ -97,7 +97,7 @@ node bin\ai-eval.js login -a 账号名                   # 录制登录态
 左侧列表切换观察」——这也正是真实桌面用户的并发用法。
 
 ```bash
-node bin\ai-eval.js desktop                           # 自动重启客户端、并发跑飞书用例（默认并发 3）
+node bin\ai-eval.js desktop                           # 自动重启客户端、逐条跑飞书用例（默认串行）
 node bin\ai-eval.js desktop -p 5 --limit 10           # 并发 5 条、最多跑前 10 条用例
 node bin\ai-eval.js desktop --dry-run                 # 只看将并发哪些用例，不启动客户端
 node bin\ai-eval.js desktop --attach                  # 只连接「已手动带端口开着」的客户端，不重启进程
@@ -107,3 +107,6 @@ node bin\ai-eval.js desktop --exe "D:\path\namiwork.exe" --cdp-port 9222  # 覆�
 
 客户端 exe 路径、调试端口等在 `config\default.config.js` 的 `desktop` 段配置。零基础同事直接双击
 **`桌面并发验证.bat`** 即可。
+
+桌面客户端只有一个可切换的主窗口，默认串行执行，避免多个后台会话同时生成时切换和结果采集互相覆盖。
+如需专门验证单窗口并发，显式使用 `-p` 设置大于 1 的并发条数。

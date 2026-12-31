@@ -69,7 +69,7 @@ async function desktopFixture(t) {
       document.querySelector('main').append(user, assistant); document.querySelector('#input').textContent = '';
     };
   });
-  const d = new DesktopRunner(page.context(), page, platform, { copyAnswer: false, answerOnly: true });
+  const d = new DesktopRunner(page.context(), page, { ...platform }, { copyAnswer: false, answerOnly: true });
   d._focus = async () => {}; d._sleep = () => page.waitForTimeout(5);
   d.dr._applyDialogOptions = async () => {};
   d.dr._typeQuestion = (input, text) => input.fill(text);
@@ -226,6 +226,24 @@ test('pool fails before sending when all renderers lack a visible input', async 
   await ready.locator('#input').evaluate(el => el.hidden = true);
   await assert.rejects(pool._resolveMainPage(50), /主页面未就绪.*未发送测评提问/);
   assert.deepEqual(traced, []);
+});
+
+test('pool recovers a work renderer by reopening the launcher after readiness loss', async t => {
+  const context = await browser.newContext(); t.after(() => context.close());
+  let launcherVisits = 0;
+  await context.route('https://recover.work.n.cn/**', route => {
+    const url = route.request().url();
+    const ready = url.includes('/launcher') && ++launcherVisits >= 1;
+    return route.fulfill({ contentType: 'text/html', body: ready ? '<div id="input" contenteditable></div>' : '<main>加载中的旧页面</main>' });
+  });
+  const page = await context.newPage();
+  await page.goto('https://recover.work.n.cn/chat?sid=stale');
+  const pool = new DesktopPool({ readyRecoveryAttempts: 1, readyRecoveryTimeout: 300 }, { ...platform, chatUrl: 'https://recover.work.n.cn/launcher' });
+  pool.context = context;
+  pool._sleep = () => new Promise(resolve => setTimeout(resolve, 5));
+  pool._attachMainPageTrace = async () => {};
+  assert.equal(await pool._resolveMainPage(30), page);
+  assert.equal(launcherVisits, 1);
 });
 
 test('explicit device switching cannot fall back to a different ready renderer', async t => {

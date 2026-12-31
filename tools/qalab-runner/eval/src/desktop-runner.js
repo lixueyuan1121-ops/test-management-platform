@@ -557,6 +557,22 @@ class DesktopRunner {
   // 主入口：把一批用例作为「并发对话」在单窗口内跑起来，逐条完成即回调 onResult（用于实时回填）。
   // 返回全部 result 数组。sendIntervalMs 控制连发节奏；responseTimeout 为每条上限；总轮询到全部完成。
   async runConcurrent(cases, onResult) {
+    // Electron 桌面端只有一个可切换的主窗口。默认按条完成后再启动下一条，
+    // 避免多个后台会话同时生成时左侧列表、当前会话和采集临界区互相覆盖。
+    // 需要专门做并发实验时仍可显式设置 desktopConcurrency > 1。
+    const desktopConcurrency = Number(this.execution.desktopConcurrency ?? 1);
+    if (cases.length > 1 && desktopConcurrency <= 1 && !this._serialBatch) {
+      this._serialBatch = true;
+      try {
+        const results = [];
+        for (const testCase of cases) {
+          results.push(...await this.runConcurrent([testCase], onResult));
+        }
+        return results;
+      } finally {
+        this._serialBatch = false;
+      }
+    }
     const P = this.platform;
     const sendInterval = this.execution.sendIntervalMs != null ? this.execution.sendIntervalMs : 3000;
     const patrolInterval = this.execution.desktopPatrolMs != null ? this.execution.desktopPatrolMs : 8000;

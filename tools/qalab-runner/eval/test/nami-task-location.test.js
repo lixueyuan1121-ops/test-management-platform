@@ -128,7 +128,7 @@ test('switching conversations during extraction discards all foreign fields', as
 
 for (const pendingApproval of [false, true]) test(`desktop lifecycle binds each case and extracts its own transformed query (pending approval: ${pendingApproval})`, async t => {
   const { frame, d } = await fixture(t);
-  Object.assign(d.execution, { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 5000 });
+  Object.assign(d.execution, { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 5000, desktopConcurrency: 2 });
   d._openCleanConversation = async () => {
     await frame.evaluate(() => { window.root.querySelector('main').innerHTML = ''; history.replaceState({}, '', '/chat'); }); return true;
   };
@@ -148,7 +148,7 @@ for (const pendingApproval of [false, true]) test(`desktop lifecycle binds each 
 
 test('currently visible running task checks interaction without waiting three-minute fallback', async t => {
   const { frame, d } = await fixture(t);
-  Object.assign(d.execution, { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 3000 });
+  Object.assign(d.execution, { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 3000, desktopConcurrency: 2 });
   d._openCleanConversation = async () => true;
   d._sendOne = async () => { await frame.evaluate(() => { window.addItem('A'); window.render('A'); }); };
   d._readItemRunning = async () => true;

@@ -559,7 +559,7 @@ program
   .command('desktop')
   .description('打开纳米 Work 桌面客户端，做对话并发验证（复用全部现有测试验证能力）')
   .option('-c, --config <path>', '配置文件路径', './config/default.config.js')
-  .option('-p, --concurrency <num>', '并发条数（同一窗口内同时连发几条对话），默认读配置 perAccountConcurrent 或 3')
+  .option('-p, --concurrency <num>', '并发条数（同一窗口内同时连发几条对话），默认 1 条串行执行')
   .option('--limit <num>', '最多跑多少条用例（默认全部读到的用例）')
   .option('--model <name>', '对话模型（覆盖配置）')
   .option('--chat-mode <name>', '对话模式（覆盖配置）：智能模式 / 计划模式 / 目标模式')
@@ -597,7 +597,9 @@ program
     if (options.skipWriteback) { config.feishu.writeBack = false; logger.info('⏭️ 已跳过飞书回填（--skip-writeback）'); }
     if (options.answerOnly) { config.execution.answerOnly = true; logger.info('⚡ answer-only：只抓答案，跳过分享链接/耗时/算力豆等字段抓取'); }
 
-    const concurrency = parseInt(options.concurrency) || config.browser.perAccountConcurrent || 3;
+    const concurrency = parseInt(options.concurrency) || Number(config.execution?.desktopConcurrency ?? 1);
+    config.execution = config.execution || {};
+    config.execution.desktopConcurrency = concurrency;
 
     logger.info('🖥️ 纳米 Work 桌面客户端 · 对话并发验证');
     logger.info(`   并发条数: ${concurrency}（单窗口内同时连发的对话数）`);

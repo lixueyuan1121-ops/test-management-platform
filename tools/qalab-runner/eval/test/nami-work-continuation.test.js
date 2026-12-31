@@ -321,7 +321,7 @@ test('desktop patrol preserves continuation and bean boundaries across two tasks
     }
   });
   const d = Object.create(DesktopRunner.prototype);
-  Object.assign(d, { dr: r, page, platform, execution: { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 10000 },
+  Object.assign(d, { dr: r, page, platform, execution: { sendIntervalMs: 0, desktopPatrolMs: 1, responseTimeout: 10000, desktopConcurrency: 2 },
     _fl: () => page, _focus: async () => {}, _log() {}, _warn() {}, _sleep: ms => page.waitForTimeout(ms),
     watcher: { _waitSwitchSettled: async () => {} },
     _readFirstQuery: () => page.locator('.chat-group.user').first().innerText(),

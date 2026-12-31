@@ -43,6 +43,8 @@ class DesktopPool {
     this.extraArgs = Array.isArray(d.launchArgs) ? d.launchArgs : [];
     this.launchTimeout = d.launchTimeout || 45000;   // 等调试端口就绪
     this.readyTimeout = d.readyTimeout || 60000;     // 等主页面对话界面就绪
+    this.readyRecoveryAttempts = d.readyRecoveryAttempts ?? 1; // 主页面失去输入框时，回 launcher 恢复一次
+    this.readyRecoveryTimeout = d.readyRecoveryTimeout || Math.min(this.readyTimeout, 15000);
     this.userDataDir = d.userDataDir || '';          // 留空=不指定，用客户端默认（已登录）
 
     this.platform = platformConfig || {};
@@ -186,7 +188,7 @@ class DesktopPool {
   // 登录态前置预检：轮询中若持续只见登录二维码页(qrcode/im.live.360.cn/passport)而不见 work.n.cn，
   // 给 8s 缓冲（已登录客户端启动可能短暂闪 360 SSO 域名再重定向到 work.n.cn）后即提前判定「未登录」并抛错，
   // 不等 readyTimeout 跑满——未登录时多等无益，对方扫码后重跑即可。缓冲后仍只见登录页=会话失效，非慢加载。
-  async _resolveMainPage(timeoutMs, preferredPage = null) {
+  async _resolveMainPage(timeoutMs, preferredPage = null, recoveryAttempt = 0) {
     const iframeSel = this.platform.iframeSelector || workFrame.DEFAULT_IFRAME_SEL;
     const inputSel = this.platform.inputSelector || '.chat-compose-rich__content';
     const loginRe = this.platform.loginUrlPattern
@@ -227,6 +229,19 @@ class DesktopPool {
         return candidate; // 对话界面就绪(iframe 或主文档)
       }
       await this._sleep(1000);
+    }
+    if (page && this.platform.chatUrl && recoveryAttempt < this.readyRecoveryAttempts) {
+      this._warn(`   纳米Work主页面未就绪，尝试回 launcher 恢复（第 ${recoveryAttempt + 1}/${this.readyRecoveryAttempts} 次）`);
+      try {
+        await page.goto(this.platform.chatUrl, {
+          waitUntil: 'domcontentloaded',
+          timeout: Math.max(1000, this.readyRecoveryTimeout)
+        });
+      } catch (e) {
+        this._warn(`   回 launcher 失败：${(e.message || '').split('\n')[0]}`);
+      }
+      await this._sleep(300);
+      return this._resolveMainPage(this.readyRecoveryTimeout, page, recoveryAttempt + 1);
     }
     if (page) throw new Error(`纳米Work主页面未就绪：候选页面均未找到可见对话输入框(${inputSel})，未发送测评提问。请确认客户端已进入可输入的主界面。`);
     const finalUrls = this.context.pages().map(p => p.url());

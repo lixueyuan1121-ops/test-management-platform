@@ -297,6 +297,39 @@ test('preselected second option is replaced by the first option', async t => {
   assert.deepEqual(await frame.evaluate(() => window.events), ['其它']);
 });
 
+test('re-reads a re-rendered ask card and submits its new first option', async t => {
+  const { r, frame } = await fixture(t, { extraOption: true });
+  await frame.evaluate(() => {
+    const card = window.card;
+    const renderReplacement = () => {
+      card.questionKey = 'question-re-rendered';
+      card.innerHTML = '<h3 class="ask-form__title">新的反问</h3>' +
+        '<div class="ask-form__options" aria-multiselectable="false">' +
+        '<div class="ask-form__option"><span class="ask-form__option-label">第一项</span></div>' +
+        '<div class="ask-form__option"><span class="ask-form__option-label">第二项</span></div>' +
+        '</div><button class="ask-form__btn--ok" disabled>提交</button>';
+      const first = card.querySelector('.ask-form__option');
+      const submit = card.querySelector('.ask-form__btn--ok');
+      first.onclick = () => {
+        first.classList.add('is-selected');
+        first.setAttribute('aria-selected', 'true');
+        submit.disabled = false;
+      };
+      submit.onclick = () => { window.events.push('replacement-submit'); card.remove(); };
+    };
+    const first = card.querySelector('.ask-form__option');
+    first.classList.remove('is-selected');
+    first.removeAttribute('aria-selected');
+    first.querySelector('.answer')?.remove();
+    first.onclick = renderReplacement;
+  });
+  assert.equal(await r._dismissConfirmDialogs(), true);
+  assert.equal(await r._dismissConfirmDialogs(), true);
+  assert.equal(await r._dismissConfirmDialogs(), false);
+  assert.deepEqual(await frame.evaluate(() => window.events), ['replacement-submit']);
+  assert.equal(r._protectedOperation.pending, null);
+});
+
 test('web retry cannot reload or start another conversation after clarification failure', async () => {
   const r = new DialogRunner(null, platform, { retryTimes: 2, retryDelay: 1 });
   let sends = 0;

@@ -263,6 +263,9 @@ module.exports = {
     attachmentUploadTimeout: 60000,
 
     // ========== 完成判定 / 数据质量（避免把“思考中…”中间态当成最终答案回填）==========
+    // 桌面单窗口默认串行。多个后台任务同时生成会导致会话切换和采集互相覆盖。
+    // 如需专门做并发实验，显式设置为大于 1 的值。
+    desktopConcurrency: 1,
     // 停滞快速失败：当任务既非“生成中”、又无完成信号(footer)、又无真实答案气泡，且持续超过此毫秒数
     // 无任何进展（多为卡在无法自动处理的弹窗/异常），判为“未完成”提前结束，不再干等到 responseTimeout。
     // 反问已能自动应答，此项是防“未知卡点”的兜底。0 = 关闭（坚持等满 responseTimeout）。
@@ -339,7 +342,9 @@ module.exports = {
     userDataDir: '',           // 留空=复用客户端默认 userData（保留当前登录态；这是「复用客户端登录态」的关键）
     launchArgs: [],            // 追加启动参数（一般不用）
     launchTimeout: 45000,      // 等调试端口就绪超时
-    readyTimeout: 60000        // 等主窗口对话界面就绪超时
+    readyTimeout: 60000,       // 等主窗口对话界面就绪超时
+    readyRecoveryAttempts: 1,  // 主页面失去输入框时，回 launcher 恢复的次数
+    readyRecoveryTimeout: 15000 // 每次回 launcher 后重新等待输入框的超时
   },
 
   // QWork 使用独立的渲染器 / 主进程端口。主进程端口仅用于本次附件选择。
