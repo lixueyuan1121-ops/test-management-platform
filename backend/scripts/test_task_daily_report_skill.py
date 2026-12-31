@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -185,6 +186,19 @@ class DailyReportSkillTests(unittest.TestCase):
             synced['script_sha256'],
             hashlib.sha256((self.skill/'scripts/fetch_daily_report.py').read_bytes()).hexdigest(),
         )
+
+    def test_sync_cli_quiet_mode_hides_manifest_but_keeps_default_output(self):
+        script = Path(__file__).with_name('install_task_daily_report_skill.py')
+        quiet = subprocess.run(
+            [sys.executable, str(script), '--sync', '--destination', str(self.skill), '--quiet'],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(quiet.stdout, '')
+        verbose = subprocess.run(
+            [sys.executable, str(script), '--sync', '--destination', str(self.skill)],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn('"platform_adapter_version": 14', verbose.stdout)
 
     def test_html_uses_reference_style_and_preserves_features_edits_and_safe_text(self):
         tasks = [dict(id=i, title='任务-' + status, status=status, owners=['平台甲'])

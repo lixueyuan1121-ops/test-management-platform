@@ -55,7 +55,7 @@ REQ_HASH="$(git hash-object "$BACKEND/requirements.txt")"
 # ---- 1.5 同步已安装日报 skill 的仓库适配器 ----
 # 原始 skill 仍保存在服务器私有目录，适配器和样式随代码发布自动更新。
 echo "==> 同步任务日报 skill 适配器"
-"$VENV/bin/python" "$BACKEND/scripts/install_task_daily_report_skill.py" --sync
+"$VENV/bin/python" "$BACKEND/scripts/install_task_daily_report_skill.py" --sync --quiet
 
 # ---- 2. 依赖变化才重装 ----
 if [ ! -r "$REQ_STAMP" ] || [ "$(cat "$REQ_STAMP")" != "$REQ_HASH" ]; then

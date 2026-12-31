@@ -157,12 +157,16 @@ if __name__ == '__main__':
     parser.add_argument('--sha256')
     parser.add_argument('--upgrade', action='store_true', help='备份旧目录后升级同一安装包的适配器')
     parser.add_argument('--sync', action='store_true', help='同步已有私有 skill 的平台适配器和样式')
+    parser.add_argument('--quiet', action='store_true', help='成功时不输出安装摘要，错误仍通过退出码和 stderr 报告')
     args = parser.parse_args()
     destination = args.destination or configured_destination()
     if args.sync:
         result = sync_existing(destination)
-        print(json.dumps(result or {'skipped': True, 'destination': str(destination)}, ensure_ascii=False, indent=2))
+        if not args.quiet:
+            print(json.dumps(result or {'skipped': True, 'destination': str(destination)}, ensure_ascii=False, indent=2))
     elif args.archive:
-        print(json.dumps(install(args.archive, destination, args.sha256, args.upgrade), ensure_ascii=False, indent=2))
+        result = install(args.archive, destination, args.sha256, args.upgrade)
+        if not args.quiet:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         parser.error('请提供 skill ZIP，或使用 --sync 同步已有 skill')
