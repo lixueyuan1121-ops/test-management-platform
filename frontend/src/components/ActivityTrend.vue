@@ -1,14 +1,14 @@
 <template>
   <section class="trend">
-    <header><div><h2>近 7 天完成趋势</h2><span class="sum">{{ stats.recent }}</span><small>项已结束</small></div>
-      <div class="legend"><span><i class="task"></i>功能测试</span><span><i class="eval"></i>对话测评</span></div>
+    <header><div><h2>近 7 天完成趋势</h2><span class="sum">{{ scopedStats.recent }}</span><small>项已结束</small></div>
+      <div class="legend"><span><i :class="kind || 'task'"></i>{{ kind === 'eval' ? '对话测评' : '功能测试' }}</span></div>
     </header>
     <div class="chart" aria-label="按北京时间统计的每日结束项数">
-      <div class="axis" aria-hidden="true"><span>{{ stats.ceiling }}</span><span>{{ stats.ceiling / 2 }}</span><span>0</span></div>
+      <div class="axis" aria-hidden="true"><span>{{ scopedStats.ceiling }}</span><span>{{ scopedStats.ceiling / 2 }}</span><span>0</span></div>
       <div class="plot">
-        <button v-for="(day, index) in stats.days" :key="day.key" :aria-label="day.key + '，功能测试 ' + day.task + ' 项，对话测评 ' + day.eval + ' 项'"
+        <button v-for="(day, index) in scopedStats.days" :key="day.key" :aria-label="dayAriaLabel(day)"
           @click="$emit('inspect', day)">
-          <span class="bar"><i class="task" :style="{height: day.task / stats.ceiling * 100 + '%'}"></i><i class="eval" :style="{height: day.eval / stats.ceiling * 100 + '%'}"></i></span>
+          <span class="bar"><i class="task" :style="{height: day.task / scopedStats.ceiling * 100 + '%'}"></i><i class="eval" :style="{height: day.eval / scopedStats.ceiling * 100 + '%'}"></i></span>
           <span class="value">{{ day.items.length }}</span><span class="date">{{ index === 6 ? '今天' : day.label }}</span>
         </button>
       </div>
@@ -16,8 +16,28 @@
   </section>
 </template>
 <script setup>
-defineProps({ stats: { type: Object, required: true } })
+import { computed } from 'vue'
+
+const props = defineProps({ stats: { type: Object, required: true }, kind: { type: String, default: '' } })
 defineEmits(['inspect'])
+
+const scopedStats = computed(() => {
+  if (!props.kind) return props.stats
+  const days = props.stats.days.map(day => ({
+    ...day,
+    task: props.kind === 'task' ? day.task : 0,
+    eval: props.kind === 'eval' ? day.eval : 0,
+    items: day.items.filter(item => item.kind === props.kind),
+  }))
+  const peak = Math.max(2, ...days.map(day => day.items.length))
+  return { ...props.stats, days, recent: days.reduce((total, day) => total + day.items.length, 0), ceiling: Math.ceil(peak / 2) * 2 }
+})
+
+function dayAriaLabel(day) {
+  if (props.kind === 'task') return `${day.key}，功能测试 ${day.task} 项`
+  if (props.kind === 'eval') return `${day.key}，对话测评 ${day.eval} 项`
+  return `${day.key}，功能测试 ${day.task} 项，对话测评 ${day.eval} 项`
+}
 </script>
 <style scoped>
 .trend { padding:22px 24px 19px; min-width:0; }

@@ -13,26 +13,24 @@
     <template v-else-if="board">
       <div class="overview">
         <section class="snapshot">
-          <header><h2>当前工作分布</h2><span class="context">{{ projectName }}</span></header>
+          <header><h2>日常工作分布</h2><span class="context">{{ projectName }}</span></header>
           <div class="snapshot-body">
-            <button class="ring" aria-label="查看全部当前工作" :style="{'--share': summary.active.length ? summary.tasks / summary.active.length * 100 + '%' : '0%'}"
-              :class="{empty: !summary.active.length}" @click="inspect('当前工作', summary.active)">
-              <span><strong>{{ summary.active.length }}</strong><small>项进行中</small></span>
+            <button class="ring" aria-label="查看全部进行中的功能测试" :style="{'--share': activeTasks.length ? '100%' : '0%'}"
+              :class="{empty: !activeTasks.length}" @click="inspect('进行中的功能测试', activeTasks)">
+              <span><strong>{{ activeTasks.length }}</strong><small>项功能测试</small></span>
             </button>
             <div class="breakdown">
-              <button v-for="kind in ['task','eval']" :key="kind"
-                @click="inspect(kind === 'task' ? '进行中的功能测试' : '进行中的对话测评', summary.active.filter(item => item.kind === kind))">
-                <i :class="kind"></i><span>{{ kind === 'task' ? '功能测试' : '对话测评' }}</span>
-                <b>{{ kind === 'task' ? summary.tasks : summary.active.length - summary.tasks }}</b>
+              <button @click="inspect('进行中的功能测试', activeTasks)">
+                <i class="task"></i><span>功能测试</span><b>{{ activeTasks.length }}</b>
               </button>
             </div>
           </div>
           <footer>
-            <button @click="inspect('阻塞任务', summary.blocked)"><el-icon><Warning /></el-icon>阻塞 <b>{{ summary.blocked.length }}</b></button>
-            <button @click="inspect('待分配工作', summary.unassigned)"><el-icon><User /></el-icon>待分配 <b>{{ summary.unassigned.length }}</b></button>
+            <button @click="inspect('阻塞功能测试', blockedTasks)"><el-icon><Warning /></el-icon>阻塞 <b>{{ blockedTasks.length }}</b></button>
+            <button @click="inspect('待分配功能测试', unassignedTasks)"><el-icon><User /></el-icon>待分配 <b>{{ unassignedTasks.length }}</b></button>
           </footer>
         </section>
-        <ActivityTrend class="surface" :stats="summary" @inspect="day => inspect(day.key + ' 完成动态', day.items, true)" />
+        <ActivityTrend class="surface" :stats="summary" kind="task" @inspect="day => inspect(day.key + ' 功能测试完成动态', day.items, true)" />
       </div>
 
       <div class="team-grid">
@@ -59,20 +57,44 @@
           <header class="card-head"><h2>{{ focusMember ? focusMember.name + '的工作动态' : '成员工作动态' }}</h2>
             <div v-if="focusMember" class="switch" aria-label="工作范围">
               <button v-for="tab in ['active','recent']" :key="tab" :aria-pressed="detailTab === tab" @click="detailTab = tab">
-                {{ tab === 'active' ? '正在做' : '最近完成' }} {{ focusMember[tab].length }}
+                {{ tab === 'active' ? '正在做' : '最近完成' }} {{ memberItems(focusMember, tab).length }}
               </button>
             </div>
           </header>
           <div v-if="focusMember" class="stream">
-            <div v-if="detailTab === 'recent' && focusMember.recent.length" class="recent-counts">
-              <ActivityKindBadge kind="task" :count="taskCount(focusMember.recent)" />
-              <ActivityKindBadge kind="eval" :count="recentEvaluations" />
-            </div>
-            <MemberActivityList :key="memberKey(focusMember) + detailTab" :items="focusMember[detailTab]" :project-id="pid" :recent="detailTab === 'recent'" />
+            <MemberActivityList :key="memberKey(focusMember) + detailTab" :items="memberItems(focusMember, detailTab)" :project-id="pid" :recent="detailTab === 'recent'" />
           </div>
           <p v-else class="muted">暂无成员动态</p>
         </section>
       </div>
+      <section class="surface eval-zone" aria-labelledby="eval-zone-title">
+        <header class="card-head eval-head">
+          <div>
+            <h2 id="eval-zone-title">对话测评专区</h2>
+            <small>独立展示执行进度，不计入日常工作量</small>
+          </div>
+          <router-link :to="projectLink('/eval-tasks')">查看测评任务 ›</router-link>
+        </header>
+        <div class="eval-metrics">
+          <button @click="inspect('进行中的对话测评', evalActive)">
+            <span><i class="running"></i>进行中</span><strong>{{ evalCounts.running }}</strong>
+          </button>
+          <button @click="inspect('排队中的对话测评', evalQueued)">
+            <span><i class="queued"></i>排队中</span><strong>{{ evalCounts.queued }}</strong>
+          </button>
+          <button @click="inspect('近 7 天完成的对话测评', evalRecent, true)">
+            <span><i class="finished"></i>近 7 天完成</span><strong>{{ evalRecent.length }}</strong>
+          </button>
+          <button @click="inspect('对话测评异常记录', evalIssues, true)">
+            <span><i class="issue"></i>异常</span><strong>{{ evalIssues.length }}</strong>
+          </button>
+        </div>
+        <div v-if="evalActive.length" class="eval-list">
+          <h3>当前执行</h3>
+          <MemberActivityList :items="evalActive" :project-id="pid" />
+        </div>
+        <p v-else class="muted eval-empty">当前没有进行中的对话测评</p>
+      </section>
       <section class="surface releases">
         <header class="card-head"><h2>最近发版</h2><router-link :to="projectLink('/releases')">全部记录 ›</router-link></header>
         <div v-if="board.releases.length" class="timeline">
@@ -101,7 +123,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Refresh, ArrowRight, Warning, User, List, Monitor, Notebook } from '@element-plus/icons-vue'
 import WorkspacePage from '@/components/WorkspacePage.vue'
 import MemberActivityList from '@/components/MemberActivityList.vue'
-import ActivityKindBadge from '@/components/ActivityKindBadge.vue'
 import WeeklyReportButton from '@/components/WeeklyReportButton.vue'
 import { useAuthStore } from '@/store/auth'
 import ActivityTrend from '@/components/ActivityTrend.vue'
@@ -117,16 +138,34 @@ const loading = ref(true), error = ref('')
 const selected = ref(null), detailTab = ref('active'), drill = ref(null)
 const summary = computed(() => summarizeActivity(board.value))
 const members = computed(() => board.value?.members || [])
-const taskCount = items => items.filter(item => item.kind === 'task').length
+const memberItems = (member, scope) => (member?.[scope] || []).filter(item => item.kind === 'task')
+const allActivityItems = scope => {
+  const sources = board.value?.other_activity ? [...members.value, board.value.other_activity] : members.value
+  const items = new Map()
+  for (const source of sources) {
+    for (const item of source[scope] || []) items.set(item.kind + item.id, item)
+  }
+  return [...items.values()]
+}
+const activeTasks = computed(() => summary.value.active.filter(item => item.kind === 'task'))
+const blockedTasks = computed(() => summary.value.blocked.filter(item => item.kind === 'task'))
+const unassignedTasks = computed(() => summary.value.unassigned.filter(item => item.kind === 'task'))
+const evalActive = computed(() => summary.value.active.filter(item => item.kind === 'eval'))
+const evalRecent = computed(() => allActivityItems('recent').filter(item => item.kind === 'eval'))
+const evalIssues = computed(() => [...evalActive.value, ...evalRecent.value].filter(item => /失败|取消/.test(item.note || '') || item.status === '失败' || item.status === '已取消'))
+const evalQueued = computed(() => evalActive.value.filter(item => item.status === '排队中'))
+const evalCounts = computed(() => ({
+  running: evalActive.value.filter(item => item.status !== '排队中').length,
+  queued: evalQueued.value.length,
+}))
 const workloads = computed(() => members.value.map(member => ({
   member,
-  active: taskCount(member.active),
-  recent: taskCount(member.recent),
+  active: memberItems(member, 'active').length,
+  recent: memberItems(member, 'recent').length,
 })))
 const peak = computed(() => Math.max(1, ...workloads.value.map(row => row.active + row.recent)))
 const memberKey = member => String(member.user_id ?? 'unassigned')
 const focusMember = computed(() => members.value.find(m => memberKey(m) === selected.value) || members.value[0])
-const recentEvaluations = computed(() => focusMember.value?.recent.filter(item => item.kind === 'eval').length ?? 0)
 const projectName = computed(() => projects.value.find(p => p.id === pid.value)?.name)
 const links = [
   { path: '/tasks', name: '任务分配', icon: List }, { path: '/eval-tasks', name: '对话测评', icon: Monitor },
@@ -134,7 +173,7 @@ const links = [
 ]
 function focus(member) {
   selected.value = memberKey(member)
-  detailTab.value = member.active.length || !member.recent.length ? 'active' : 'recent'
+  detailTab.value = memberItems(member, 'active').length || !memberItems(member, 'recent').length ? 'active' : 'recent'
 }
 function inspect(title, items, recent = false) {
   drill.value = { title, items, recent }
@@ -214,6 +253,21 @@ a:hover { text-decoration:underline; }
 .snapshot footer { border-top:1px solid #ffffff2b; justify-content:flex-start; padding:11px 0; gap:26px; }
 .snapshot footer button { font-size:12px; }
 .snapshot footer svg { color:#f9c57c; }
+.eval-zone { padding:20px 22px; margin-bottom:16px; border-color:#8bcfc5; background:linear-gradient(115deg,var(--tech-panel),color-mix(in srgb,var(--tech-cyan-bg) 28%,var(--tech-panel))); }
+.eval-head { align-items:flex-start; }
+.eval-head h2 { color:var(--tech-cyan); }
+.eval-head small { display:block; margin-top:4px; color:var(--tech-muted); font-size:12px; }
+.eval-metrics { display:grid; grid-template-columns:repeat(4,minmax(120px,1fr)); gap:10px; margin-top:16px; }
+.eval-metrics button { border:1px solid var(--tech-line); border-radius:10px; padding:12px 14px; background:var(--tech-panel); color:var(--tech-text); display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; }
+.eval-metrics button:hover,.eval-metrics button:focus-visible { border-color:var(--tech-cyan); background:var(--tech-panel-2); }
+.eval-metrics span { display:flex; align-items:center; gap:7px; color:var(--tech-muted); font-size:12px; }
+.eval-metrics i { display:inline-block; width:8px; height:8px; border-radius:50%; }
+.eval-metrics .running { background:#4dd6bd; }.eval-metrics .queued { background:#f2b66d; }.eval-metrics .finished { background:#749eff; }.eval-metrics .issue { background:#ed7676; }
+.eval-metrics strong { color:var(--tech-fg); font:650 21px/1 var(--board-num); }
+.eval-list { margin-top:18px; padding-top:16px; border-top:1px solid var(--tech-line); }
+.eval-list h3 { margin:0 0 10px; font-size:13px; color:var(--tech-muted); font-weight:600; }
+.eval-list :deep(li) { border-left-color:var(--tech-cyan); }
+.eval-empty { margin:18px 0 2px; }
 .card-head small,.legend,.muted { color:var(--tech-muted); font-size:12px; }
 .legend,.legend span,.shortcuts a { display:flex; align-items:center; }
 .legend { grid-column:2 / -1; flex-wrap:wrap; gap:4px 14px; }
@@ -247,5 +301,5 @@ a:hover { text-decoration:underline; }
 .shortcuts { flex-wrap:wrap; justify-content:flex-end; margin:14px 0; gap:18px; }
 @media(min-width:1600px) { .snapshot-body {gap:46px}.ring {width:116px;height:116px}.roster,.detail {min-height:230px} }
 @media(max-width:990px) { .overview,.team-grid {grid-template-columns:1fr 1fr}.snapshot,.roster,.detail,.releases {padding-left:16px;padding-right:16px}.detail .card-head{align-items:flex-start;flex-wrap:wrap} }
-@media(max-width:760px) { .overview,.team-grid {grid-template-columns:1fr;gap:12px;margin-bottom:12px}.snapshot-body{gap:28px}.snapshot{padding-top:16px}.ring{width:88px;height:88px}.shortcuts{justify-content:flex-start}.project{width:min(210px,66vw)} }
+@media(max-width:760px) { .overview,.team-grid {grid-template-columns:1fr;gap:12px;margin-bottom:12px}.snapshot-body{gap:28px}.snapshot{padding-top:16px}.ring{width:88px;height:88px}.shortcuts{justify-content:flex-start}.project{width:min(210px,66vw)}.eval-zone{padding:16px}.eval-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.eval-metrics button{padding:10px}.eval-head{align-items:flex-start;flex-wrap:wrap} }
 </style>

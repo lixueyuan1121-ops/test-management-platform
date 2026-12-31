@@ -80,9 +80,14 @@ import { Refresh } from '@element-plus/icons-vue'
 import '@/styles/workspace-overlays.css'
 import { ref, reactive, computed, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { perfReport, listPerfSets, renamePerfSet, setPerfThresholds } from '@/api'
 import { groupByScenario, buildVerdict, pickKpis, DIMENSIONS, fmtVal } from '@/utils/perf-report-logic'
+
+echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const loading = ref(false)
 const loadError = ref(false)
