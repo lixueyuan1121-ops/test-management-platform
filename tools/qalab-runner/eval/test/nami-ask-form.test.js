@@ -191,6 +191,60 @@ test('ordinary choice-only form retains the selected option and submits without 
   assert.deepEqual(r._askForm.history[0].answers, []);
 });
 
+test('accepts a custom selected state on a child node instead of requiring is-selected on the option', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const option = window.card.querySelector('.ask-form__option');
+    const label = option.querySelector('.ask-form__option-label');
+    const submit = window.card.querySelector('.ask-form__btn--ok');
+    option.querySelector('.answer')?.remove();
+    option.classList.remove('is-selected');
+    option.setAttribute('aria-selected', 'false');
+    option.onclick = () => {
+      label.setAttribute('data-state', 'selected');
+      submit.disabled = false;
+    };
+    submit.onclick = () => window.card.remove();
+  });
+  await r._dismissConfirmDialogs();
+  assert.equal(await frame.evaluate(() => window.card.isConnected), false);
+});
+
+test('retries the clickable child when the option wrapper has no click handler', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const option = window.card.querySelector('.ask-form__option');
+    const label = option.querySelector('.ask-form__option-label');
+    const submit = window.card.querySelector('.ask-form__btn--ok');
+    option.querySelector('.answer')?.remove();
+    option.classList.remove('is-selected');
+    option.setAttribute('aria-selected', 'false');
+    option.onclick = null;
+    label.onclick = () => {
+      label.setAttribute('aria-selected', 'true');
+      submit.disabled = false;
+    };
+    submit.onclick = () => window.card.remove();
+  });
+  await r._dismissConfirmDialogs();
+  assert.equal(await frame.evaluate(() => window.card.isConnected), false);
+});
+
+test('uses the newly enabled submit button when a legacy card exposes no selected marker', async t => {
+  const { r, frame } = await fixture(t);
+  await frame.evaluate(() => {
+    const option = window.card.querySelector('.ask-form__option');
+    const submit = window.card.querySelector('.ask-form__btn--ok');
+    option.querySelector('.answer')?.remove();
+    option.classList.remove('is-selected');
+    option.removeAttribute('aria-selected');
+    option.onclick = () => { submit.disabled = false; };
+    submit.onclick = () => window.card.remove();
+  });
+  await r._dismissConfirmDialogs();
+  assert.equal(await frame.evaluate(() => window.card.isConnected), false);
+});
+
 test('web retry cannot reload or start another conversation after clarification failure', async () => {
   const r = new DialogRunner(null, platform, { retryTimes: 2, retryDelay: 1 });
   let sends = 0;

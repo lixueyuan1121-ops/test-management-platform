@@ -126,9 +126,9 @@ module.exports = {
     // 任务执行时若平台弹出确认框，自动点击“肯定”类按钮让任务继续。
     // confirmDialogSelector 命中任一即视为“出现了确认弹窗”；confirmButtonTexts 为按钮文案（按文本匹配，命中第一个）。
     // 平台侧按钮 class 若已知，可直接填进 confirmButtonSelectors 优先用选择器点击（比文本更稳）。
-    confirmDialogSelector: '.n-modal, .n-dialog, [role="dialog"], .el-message-box, .el-dialog, .ant-modal, .modal',
+    confirmDialogSelector: '.n-modal, .n-dialog, .confirm-overlay, [role="dialog"], .el-message-box, .el-dialog, .ant-modal, .modal',
     confirmButtonSelectors: [],
-    confirmButtonTexts: ['确认', '确定', '继续', '允许', '同意', '好的', '是', '开始', '执行'],
+    confirmButtonTexts: ['确认', '确定', '继续', '允许', '授权', '连接', '保存', '切换', '同意', '好的', '是', '开始', '执行'],
 
     // —— 执行过程中的「选择题弹窗」（需先勾选选项、再点提交才能继续）——
     // 自动为每道选择题勾选一个选项（每题选第一个），全部勾完后点“提交”，让任务继续。
@@ -138,7 +138,7 @@ module.exports = {
     choiceGroupSelector: '',    // 选择题分组容器（留空=按“最近含≥2选项的祖先”自动分组）
     choiceSelectedHints: [],    // 判定选项“已选中”的 class 关键词（留空=selected/active/checked）
     submitButtonSelectors: [],  // “提交”按钮选择器（优先，比文案稳）
-    submitButtonTexts: ['提交', '确定', '确认', '完成', '下一步', '继续', '发送', '开始', '执行'],
+    submitButtonTexts: ['提交', '确定', '确认', '完成', '下一步', '继续', '发送', '保存', '连接', '授权', '切换', '开始', '执行'],
 
     // —— 执行中「专家反问」的选择题卡片（work.n.cn 实测：内联渲染，不是 modal 弹窗）——
     // 平台把反问渲染成 chat-question-form-card：每个 .ask-form__options 是一道题，

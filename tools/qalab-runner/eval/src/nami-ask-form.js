@@ -1,5 +1,47 @@
 // 纳米 Work 反问卡片：只操作卡片内部，不向主聊天输入框发送补充消息。
 const TEXT_FIELDS = 'textarea, input:not([type]), input[type="text"], input[type="search"], [contenteditable="true"]';
+const DEFAULT_SELECTED_HINTS = ['is-selected', 'selected', 'active', 'checked', 'chosen'];
+
+function selectedHintsFor(platform = {}) {
+  return [...new Set([
+    ...(Array.isArray(platform.askFormSelectedHints) ? platform.askFormSelectedHints : []),
+    ...DEFAULT_SELECTED_HINTS
+  ])];
+}
+
+async function isSelectedOption(option, hints = DEFAULT_SELECTED_HINTS) {
+  return option.evaluate((el, selectedHints) => {
+    const truthy = value => ['true', '1', 'selected', 'active', 'checked', 'chosen'].includes(String(value || '').toLowerCase());
+    const hasState = node => {
+      if (!node || node.nodeType !== 1) return false;
+      for (const name of ['aria-selected', 'aria-checked', 'data-selected', 'data-checked', 'data-state', 'data-status']) {
+        if (truthy(node.getAttribute(name))) return true;
+      }
+      if (node.checked === true || node.selected === true) return true;
+      const raw = node.className;
+      const classes = (typeof raw === 'string' ? raw : (raw && raw.baseVal) || '').toLowerCase();
+      return selectedHints.some(hint => classes.includes(String(hint).toLowerCase()));
+    };
+    const walk = root => {
+      if (!root) return false;
+      const queue = [root];
+      while (queue.length) {
+        const node = queue.shift();
+        if (hasState(node)) return true;
+        if (node.shadowRoot) queue.push(node.shadowRoot);
+        if (node.children) queue.push(...node.children);
+      }
+      return false;
+    };
+    if (walk(el)) return true;
+    // 少量祖先兼容旧组件把状态写在 option 外层的可点击容器上，避免向题组继续扩大。
+    let parent = el.parentElement;
+    for (let depth = 0; parent && depth < 2; depth++, parent = parent.parentElement) {
+      if (hasState(parent)) return true;
+    }
+    return false;
+  }, hints);
+}
 
 function newState(context = {}) {
   return { question: String(context.question || ''), answers: context.clarificationAnswers || {}, pending: null, history: [] };
@@ -56,11 +98,32 @@ async function handleAskForm(runner) {
   state.history.push(record);
   try {
     const optionSel = P.askFormOptionSelector || '.ask-form__option';
-    const selected = option => option.evaluate(el =>
-      el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' ||
-      el.classList.contains('is-selected') || el.checked === true);
+    // 不同版本把选中态放在 option、内部 label/radio 或 open Shadow DOM 中。
+    // 配置中的 is-selected 仍优先，同时保留通用语义状态，避免点击成功后因读错状态而报错。
+    const selectedHints = selectedHintsFor(P);
+    const selected = option => isSelectedOption(option, selectedHints);
     const groups = card.locator(P.askFormOptionsGroupSelector || '.ask-form__options');
     const scopes = await groups.count() ? await groups.all() : [card];
+    const submit = card.locator(P.askFormSubmitSelector || '.ask-form__btn--ok');
+    const clickAndConfirm = async option => {
+      const submitWasEnabled = await submit.isEnabled().catch(() => false);
+      const hasTextField = await option.locator(TEXT_FIELDS).count().catch(() => 0) > 0;
+      const targets = [
+        option,
+        option.locator('.ask-form__option-label, [role="radio"], [role="option"], input, button').first()
+      ];
+      for (const target of targets) {
+        if (await target.count().catch(() => 0) === 0 || !await target.isVisible().catch(() => false)) continue;
+        await target.click({ timeout: 2000 }).catch(() => {});
+        const deadline = Date.now() + 2000;
+        while (!await selected(option) && Date.now() < deadline) await runner.page.waitForTimeout(50);
+        if (await selected(option)) return true;
+        // 少数版本不暴露任何选中属性，只把提交按钮从 disabled 切为可用。
+        // 仅在点击前按钮确实禁用、当前选项没有填空字段时采用这个证据，避免把“其它”题误判为已选。
+        if (!submitWasEnabled && !hasTextField && await submit.isEnabled().catch(() => false)) return true;
+      }
+      return false;
+    };
     for (const scope of scopes) {
       const options = scope.locator(optionSel);
       let chosen = null;
@@ -74,10 +137,7 @@ async function handleAskForm(runner) {
           if (await options.nth(i).isVisible()) { chosen = options.nth(i); break; }
         }
         if (chosen) {
-          await chosen.click({ timeout: 2000 });
-          const deadline = Date.now() + 2000;
-          while (!await selected(chosen) && Date.now() < deadline) await runner.page.waitForTimeout(50);
-          if (!await selected(chosen)) throw fail('无法确认反问选项已选中');
+          if (!await clickAndConfirm(chosen)) throw fail('无法确认反问选项已选中');
         }
       }
       if (chosen) record.selections.push((await chosen.locator('.ask-form__option-label').allTextContents()).join(' ').trim());
@@ -115,7 +175,6 @@ async function handleAskForm(runner) {
       }
     };
     if ((await readIdentity()).key !== identity.key) throw fail('填写期间反问题目发生变化，未提交');
-    const submit = card.locator(P.askFormSubmitSelector || '.ask-form__btn--ok');
     if (await submit.count() !== 1) throw fail('未找到唯一的反问提交按钮');
     const deadline = Date.now() + (runner.execution.askFormReadyTimeoutMs ?? 3000);
     // 部分版本选中其它后异步挂载输入，等待时持续检查，而不是盲点禁用按钮。
@@ -141,4 +200,4 @@ async function handleAskForm(runner) {
   }
 }
 
-module.exports = { TEXT_FIELDS, newState, handleAskForm };
+module.exports = { TEXT_FIELDS, newState, handleAskForm, selectedHintsFor, isSelectedOption };

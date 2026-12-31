@@ -792,10 +792,8 @@ class DialogRunner {
         return true; // 等待提交结果，不重复批准同一请求，也不把等待中的旧答案判成完成。
       }
       const first = options.nth(0), second = options.nth(1);
-      const selected = opt => opt.evaluate(el => {
-        const aria = el.getAttribute('aria-selected');
-        return aria == null ? el.classList.contains('is-selected') : aria === 'true';
-      });
+      const selectedHints = askForm.selectedHintsFor(this.platform);
+      const selected = opt => askForm.isSelectedOption(opt, selectedHints);
       if (!await selected(first)) await first.click({ timeout: 2000 });
       const deadline = Date.now() + 2000;
       while ((!await selected(first) || await selected(second)) && Date.now() < deadline) await this.page.waitForTimeout(50);
@@ -827,14 +825,12 @@ class DialogRunner {
     if (!dialogSel) return false;
     const ctx = this._ctx();
     try {
-      let visible = false;
-      try { visible = await ctx.locator(dialogSel).first().isVisible(); } catch {}
-      if (!visible) return false;
-
-      const scope = ctx.locator(dialogSel).first();
+      // 可能同时挂着隐藏的旧弹窗和当前弹窗，必须从最后一个可见弹窗开始处理。
+      const scope = await this._findVisibleDialog(ctx, dialogSel);
+      if (!scope) return false;
 
       // 选择题弹窗：先逐题勾选（每题一个），全部勾完再点“提交”让任务继续
-      const choice = await this._selectChoicesInDialog(dialogSel);
+      const choice = await this._selectChoicesInDialog(dialogSel, { scope });
       if (choice.hasChoices) {
         if (this.logger && choice.clicked > 0) {
           this.logger.info(`       ↳ [${this.label}] 选择题弹窗：本轮勾选 ${choice.clicked} 项（共 ${choice.groups} 题）`);
@@ -845,13 +841,25 @@ class DialogRunner {
         if (await this._clickDialogButton(scope, this.platform.submitButtonSelectors, submitTexts, '选择题提交')) {
           return true;
         }
-        // 提交按钮没命中，退回下面的确认按钮逻辑
+        // 选项已经处理，按钮可能还在等待前端状态更新。保留“待处理”信号，
+        // 让外层轮询再次尝试，而不是把任务误判为已完成。
+        return true;
       }
 
       // 纯确认框：点“确认/继续/允许…”类按钮
       return await this._clickDialogButton(scope,
         this.platform.confirmButtonSelectors, this.platform.confirmButtonTexts, '确认弹窗');
     } catch (_) { /* 弹窗探测/点击失败不影响主流程 */ return false; }
+  }
+
+  async _findVisibleDialog(ctx, dialogSel) {
+    const dialogs = ctx.locator(dialogSel);
+    const count = await dialogs.count().catch(() => 0);
+    for (let i = count - 1; i >= 0; i--) {
+      const dialog = dialogs.nth(i);
+      if (await dialog.isVisible().catch(() => false)) return dialog;
+    }
+    return null;
   }
 
   // 填写、选择、提交作为同一临界区，避免巡检中途切换会话。
@@ -865,23 +873,29 @@ class DialogRunner {
   async _handleToolConfirm() {
     const cardSel = this.platform.toolConfirmSelector || 'tool-confirm-modal, .panel[role="dialog"]';
     const ctx = this._ctx();
-    let visible = false;
-    try { visible = await ctx.locator(cardSel).last().isVisible(); } catch {}
-    if (!visible) return false;
+    const card = await this._findVisibleDialog(ctx, cardSel);
+    if (!card) return false;
 
     const optSel = this.platform.toolConfirmOptionSelector || '.opt';
     const hints = this.platform.toolConfirmSelectedHints || ['selected'];
-    const card = ctx.locator(cardSel).last();
+    const opts = card.locator(optSel);
+    const n = await opts.count().catch(() => 0);
+    const submitSel = this.platform.toolConfirmSubmitSelector || '.btn-submit';
+    const submitCount = await card.locator(submitSel).count().catch(() => 0);
+    // `.panel[role=dialog]` 是兼容旧版工作流组件的兜底选择器，范围很宽。
+    // 没有工具选项或专用提交按钮时交回通用弹窗处理，避免普通选择题被提前截断。
+    const isToolElement = await card.evaluate(el => el.matches('tool-confirm-modal')).catch(() => false);
+    if (!isToolElement && n === 0 && submitCount === 0) return false;
 
     // 选一个选项：优先保留已选中的（含 selected 提示 class），否则点第一个
     try {
-      const opts = card.locator(optSel);
-      const n = await opts.count().catch(() => 0);
       if (n > 0) {
         let already = false;
         for (let i = 0; i < n; i++) {
           const c = (await opts.nth(i).getAttribute('class').catch(() => '')) || '';
-          if (hints.some(h => c.includes(h))) { already = true; break; }
+          const aria = await opts.nth(i).getAttribute('aria-selected').catch(() => null) ||
+            await opts.nth(i).getAttribute('aria-checked').catch(() => null);
+          if (aria === 'true' || hints.some(h => c.includes(h))) { already = true; break; }
         }
         if (!already) {
           await opts.first().click({ timeout: 2000 }).catch(() => {});
@@ -891,7 +905,6 @@ class DialogRunner {
       }
     } catch (_) {}
 
-    const submitSel = this.platform.toolConfirmSubmitSelector || '.btn-submit';
     const submitSelectors = [submitSel, ...(this.platform.submitButtonSelectors || [])];
     const submitTexts = this.platform.submitButtonTexts || ['提交', '确定', '发送', '完成', '下一步'];
     const ok = await this._clickDialogButton(card, submitSelectors, submitTexts, '工作流确认提交');
@@ -903,21 +916,25 @@ class DialogRunner {
   async _clickDialogButton(scope, selectors, texts, tag) {
     for (const sel of (selectors || [])) {
       const btn = scope.locator(sel).first();
-      if (await btn.count() > 0 && await btn.isVisible().catch(() => false)) {
-        await btn.click({ timeout: 2000 }).catch(() => {});
+      if (await btn.count() === 0 || !await btn.isVisible().catch(() => false)) continue;
+      if (!await btn.isEnabled().catch(() => false)) continue;
+      try {
+        await btn.click({ timeout: 2000 });
         if (this.logger) this.logger.info(`       ↳ [${this.label}] 已点击${tag}按钮(${sel})`);
         await this.page.waitForTimeout(400);
         return true;
-      }
+      } catch (_) {}
     }
     for (const text of (texts || [])) {
       const btn = scope.locator(`button:has-text("${text}"), [role="button"]:has-text("${text}")`).first();
-      if (await btn.count() > 0 && await btn.isVisible().catch(() => false)) {
-        await btn.click({ timeout: 2000 }).catch(() => {});
+      if (await btn.count() === 0 || !await btn.isVisible().catch(() => false)) continue;
+      if (!await btn.isEnabled().catch(() => false)) continue;
+      try {
+        await btn.click({ timeout: 2000 });
         if (this.logger) this.logger.info(`       ↳ [${this.label}] 已点击${tag}“${text}”`);
         await this.page.waitForTimeout(400);
         return true;
-      }
+      } catch (_) {}
     }
     return false;
   }
@@ -937,77 +954,124 @@ class DialogRunner {
       ((this.platform.choiceSelectedHints && this.platform.choiceSelectedHints.length)
         ? this.platform.choiceSelectedHints : ['selected', 'active', 'checked']);
     try {
-      return await this._liveFrame().evaluate(
-        ({ dialogSel, nativeSel, customSel, groupSel, selectedHints }) => {
-          const isVisible = (el) => {
-            if (!el) return false;
+      // 通过 Playwright locator 查找元素，才能穿透纳米 Work 的 open Shadow DOM。
+      // 旧实现把选择器交给 document.querySelectorAll，只能看到 light DOM，因而
+      // 弹窗虽然被探测到，选项却始终没有被勾选，禁用的“提交”按钮也就不会放行。
+      const scope = opts.scope || await this._findVisibleDialog(this._ctx(), dialogSel);
+      if (!scope) return { hasChoices: false, clicked: 0, groups: 0 };
+
+      const native = scope.locator(nativeSel);
+      const nativeCount = await native.count().catch(() => 0);
+      const nativeInfo = nativeCount > 0
+        ? await native.evaluateAll((els) => {
+          const visible = el => {
             const r = el.getBoundingClientRect();
             if (r.width <= 0 || r.height <= 0) return false;
             const st = getComputedStyle(el);
             return st.visibility !== 'hidden' && st.display !== 'none';
           };
-          const classStr = (el) => {
+          const associatedLabel = el => {
+            if (el.closest('label')) return el.closest('label');
+            if (!el.id) return null;
+            const root = el.getRootNode();
+            return [...root.querySelectorAll('label')].find(label => label.getAttribute('for') === el.id) || null;
+          };
+          // 原生控件常被样式隐藏，关联 label 仍是可见、可点击的选项。
+          const visibleIndexes = els.map((el, i) => visible(el) || visible(associatedLabel(el)) ? i : -1).filter(i => i >= 0);
+          const leaves = visibleIndexes.filter(i => !visibleIndexes.some(j => j !== i && els[j].contains(els[i])));
+          const groups = [];
+          const groupId = el => {
+            if (el.type === 'radio' && el.name) return `name:${el.name}`;
+            let cur = el.parentElement;
+            while (cur && visibleIndexes.filter(i => cur.contains(els[i])).length < 2) cur = cur.parentElement;
+            const node = cur || el;
+            let id = groups.indexOf(node);
+            if (id < 0) { groups.push(node); id = groups.length - 1; }
+            return id;
+          };
+          return {
+            usingNative: leaves.length > 0,
+            leaves: leaves.map(index => ({
+              index,
+              checked: !!els[index].checked,
+              group: groupId(els[index])
+            }))
+          };
+        }).catch(() => ({ usingNative: false, leaves: [] }))
+        : { usingNative: false, leaves: [] };
+
+      let candidates = native;
+      let info = nativeInfo;
+      if (!info.usingNative) {
+        candidates = scope.locator(customSel);
+        info = await candidates.evaluateAll((els, { groupSel, selectedHints }) => {
+          const visible = el => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return false;
+            const st = getComputedStyle(el);
+            return st.visibility !== 'hidden' && st.display !== 'none';
+          };
+          const classStr = el => {
             const c = el.className;
             return (typeof c === 'string' ? c : (c && c.baseVal) || '').toLowerCase();
           };
-          const isChecked = (el) => {
-            if (!el) return false;
-            if (el.matches('input')) return !!el.checked;
-            const ac = el.getAttribute('aria-checked') || el.getAttribute('aria-selected');
-            if (ac === 'true') return true;
+          const checked = el => {
+            const aria = el.getAttribute('aria-checked') || el.getAttribute('aria-selected');
+            if (aria === 'true') return true;
             if (selectedHints.some(h => classStr(el).includes(h))) return true;
-            const inp = el.querySelector('input[type=radio],input[type=checkbox]');
-            return !!(inp && inp.checked);
+            const input = el.querySelector('input[type=radio],input[type=checkbox]');
+            return !!(input && input.checked);
           };
+          const visibleIndexes = els.map((el, i) => visible(el) ? i : -1).filter(i => i >= 0);
+          const leaves = visibleIndexes.filter(i => !visibleIndexes.some(j => j !== i && els[j].contains(els[i])));
+          // 纯自定义控件至少需要两个候选，避免把确认框里的装饰元素当成选项。
+          if (leaves.length < 2) return { usingNative: false, leaves: [] };
 
-          const dialogs = [...document.querySelectorAll(dialogSel)].filter(isVisible);
-          const dialog = dialogs[dialogs.length - 1]; // 取最上层可见弹窗
-          if (!dialog) return { hasChoices: false, clicked: 0, groups: 0 };
-
-          // 原生 radio/checkbox 优先；无原生再用自定义控件
-          let raw = [...dialog.querySelectorAll(nativeSel)].filter(isVisible);
-          const usingNative = raw.length > 0;
-          if (!usingNative) raw = [...dialog.querySelectorAll(customSel)].filter(isVisible);
-          // 只留“叶子”选项：排除本身还包含其他候选的容器（如 radio-group、含 input 的 label）
-          const leaves = raw.filter(op => !raw.some(o => o !== op && op.contains(o)));
-          // 判定是否为“选择题”：有原生控件即是；纯自定义则要求≥2个选项，避免把确认框里的装饰元素误当选项
-          if (leaves.length === 0 || (!usingNative && leaves.length < 2)) {
-            return { hasChoices: false, clicked: 0, groups: 0 };
-          }
-
-          // 分组：radio 按 name；否则取“最近的、含≥2个选项的祖先”（或匹配 groupSel 的祖先）为一题
-          const groupKey = (el) => {
-            const inp = el.matches('input') ? el : el.querySelector('input[type=radio]');
-            if (inp && inp.type === 'radio' && inp.name) return 'name:' + inp.name;
+          const groups = [];
+          const groupId = el => {
             let cur = el.parentElement;
-            while (cur && cur !== dialog.parentElement) {
-              if (groupSel) { if (cur.matches(groupSel)) return cur; }
-              else if (leaves.filter(l => cur.contains(l)).length >= 2) return cur;
+            while (cur) {
+              if (groupSel && cur.matches(groupSel)) break;
+              if (!groupSel && leaves.filter(i => cur.contains(els[i])).length >= 2) break;
               cur = cur.parentElement;
             }
-            return 'dialog';
+            const node = cur || el.parentElement || el;
+            let id = groups.indexOf(node);
+            if (id < 0) { groups.push(node); id = groups.length - 1; }
+            return id;
           };
+          return {
+            usingNative: true,
+            leaves: leaves.map(index => ({ index, checked: checked(els[index]), group: groupId(els[index]) }))
+          };
+        }, { groupSel, selectedHints });
+      }
 
-          const groups = new Map();
-          for (const op of leaves) {
-            const key = groupKey(op);
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(op);
-          }
-
-          let clicked = 0;
-          for (const ops of groups.values()) {
-            if (ops.some(isChecked)) continue; // 该题已选，跳过
-            const leaf = ops[0];
-            let clickEl = leaf; // 原生 input 常被样式隐藏，点其外层 label 更能触发切换
-            if (leaf.matches('input')) { const lbl = leaf.closest('label'); if (lbl) clickEl = lbl; }
-            try { clickEl.scrollIntoView({ block: 'center' }); } catch (e) {}
-            try { clickEl.click(); clicked++; } catch (e) {}
-          }
-          return { hasChoices: true, clicked, groups: groups.size };
-        },
-        { dialogSel, nativeSel, customSel, groupSel, selectedHints }
-      );
+      if (!info.usingNative || info.leaves.length === 0) {
+        return { hasChoices: false, clicked: 0, groups: 0 };
+      }
+      const grouped = new Map();
+      for (const leaf of info.leaves) {
+        if (!grouped.has(leaf.group)) grouped.set(leaf.group, []);
+        grouped.get(leaf.group).push(leaf);
+      }
+      let clicked = 0;
+      for (const leaves of grouped.values()) {
+        if (leaves.some(leaf => leaf.checked)) continue;
+        const target = candidates.nth(leaves[0].index);
+        try {
+          await target.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+          await target.click({ timeout: 2000 });
+          clicked++;
+        } catch (_) {
+          // 隐藏的原生 input 由 label 触发，保留同一 locator 作用域，仍可穿透 Shadow DOM。
+          try {
+            await target.evaluate(el => (el.closest('label') || el).click());
+            clicked++;
+          } catch (_) {}
+        }
+      }
+      return { hasChoices: true, clicked, groups: grouped.size };
     } catch (_) {
       return { hasChoices: false, clicked: 0, groups: 0 };
     }
